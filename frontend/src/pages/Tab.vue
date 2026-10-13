@@ -66,6 +66,12 @@ export default defineComponent({
             enableBackingTrack: true,
             isLooping: false,
             speed: 100,
+            showPracticePanel: false,
+            autoProgress: false,
+            progressIncrement: 5,
+            progressMax: 100,
+            progressBaseSpeed: 100,
+            loopCount: 0,
             ready: false,
             selectedTrack: 0,
             soloTrackID: -1,
@@ -300,6 +306,23 @@ export default defineComponent({
                 this.api.playbackSpeed = parseFloat((speed / 100).toFixed(2));
                 this.setConfig("speed", speed);
             });
+        },
+
+        autoProgress(enabled) {
+            if (enabled) {
+                // Base speed = whatever the user is at when they arm the builder.
+                this.progressBaseSpeed = Number(this.speed) || 100;
+                this.loopCount = 0;
+            }
+            this.setConfig("autoProgress", this.autoProgress);
+        },
+
+        progressIncrement(newVal) {
+            this.setConfig("progressIncrement", newVal);
+        },
+
+        progressMax(newVal) {
+            this.setConfig("progressMax", newVal);
         },
 
         // Switch Audio Source
@@ -922,6 +945,13 @@ export default defineComponent({
                     this.speed = 100;
                     this.speed = this.getConfig("speed", 100);
 
+                    // Practice mode (progressive speed builder)
+                    this.autoProgress = this.getConfig("autoProgress", false);
+                    this.progressIncrement = this.getConfig("progressIncrement", 5);
+                    this.progressMax = this.getConfig("progressMax", 100);
+                    this.progressBaseSpeed = Number(this.speed) || 100;
+                    this.loopCount = 0;
+
                     // Scroll Mode
                     // Force Smooth from horizontal tab
                     if (this.setting.scoreStyle === "horizontal-tab") {
@@ -959,7 +989,17 @@ export default defineComponent({
                 this.api.playerFinished.on(() => {
                     if (!this.isLooping) {
                         this.playing = false;
-                    } else if (this.enableCountIn) {
+                        return;
+                    }
+                    // One loop iteration completed: advance the speed builder.
+                    this.loopCount += 1;
+                    if (this.autoProgress) {
+                        this.speed = Math.min(
+                            this.progressMax,
+                            (Number(this.speed) || 100) + this.progressIncrement,
+                        );
+                    }
+                    if (this.enableCountIn) {
                         // Looping a highlighted range wraps back to its start and
                         // keeps playing; count in again before the next iteration.
                         const range = this.api.playbackRange;
@@ -1592,15 +1632,37 @@ export default defineComponent({
             if (type === "track") {
                 this.showTrackList = !this.showTrackList;
                 this.showAudioList = false;
+                this.showPracticePanel = false;
             } else if (type === "audio") {
                 this.showAudioList = !this.showAudioList;
                 this.showTrackList = false;
+                this.showPracticePanel = false;
             }
+        },
+
+        togglePracticePanel() {
+            this.showPracticePanel = !this.showPracticePanel;
+            this.showTrackList = false;
+            this.showAudioList = false;
+        },
+
+        setSpeed(percent) {
+            this.speed = percent;
+        },
+
+        nudgeSpeed(delta) {
+            this.speed = Math.max(20, Math.min(1000, (Number(this.speed) || 100) + delta));
+        },
+
+        resetProgress() {
+            this.loopCount = 0;
+            this.speed = this.progressBaseSpeed;
         },
 
         closeAllList() {
             this.showTrackList = false;
             this.showAudioList = false;
+            this.showPracticePanel = false;
         },
 
         toggleSolo(trackID) {
@@ -1812,6 +1874,11 @@ export default defineComponent({
                     Speed: <input type="number" class="form-control" min="0" max="1000" step="1" v-model="speed" /> (%)
                 </div>
 
+                <button class="btn btn-secondary" @click="togglePracticePanel()" :class="{ active: showPracticePanel }">
+                    <font-awesome-icon :icon='["fas", "check"]' v-if="showPracticePanel" />
+                    Practice
+                </button>
+
                 <div class="btn-edit" v-if="isLoggedIn">
                     <button class="btn btn-secondary" @click="edit()">
                         Edit
@@ -1867,6 +1934,46 @@ export default defineComponent({
 
                 <div class="ms-4 me-4 mt-3 mb-3" v-if="isLoggedIn">
                     <router-link :to="`/tab/${tab.id}/edit/audio`">Add Youtube or Audio File...</router-link>
+                </div>
+            </div>
+
+            <div class="practice-list list" v-if="showPracticePanel" ref="practicePanel">
+                <div class="p-2 text-end list-header">
+                    <font-awesome-icon :icon='["fas", "xmark"]' class="me-2 close" @click="showPracticePanel = false" />
+                </div>
+                <div class="p-3">
+                    <div class="mb-2 fw-bold">Speed presets</div>
+                    <div class="btn-group mb-2">
+                        <button class="btn btn-outline-secondary btn-sm" @click="setSpeed(25)">25%</button>
+                        <button class="btn btn-outline-secondary btn-sm" @click="setSpeed(50)">50%</button>
+                        <button class="btn btn-outline-secondary btn-sm" @click="setSpeed(75)">75%</button>
+                        <button class="btn btn-outline-secondary btn-sm" @click="setSpeed(100)">100%</button>
+                    </div>
+                    <div class="btn-group mb-3">
+                        <button class="btn btn-outline-secondary btn-sm" @click="nudgeSpeed(-5)">-5%</button>
+                        <button class="btn btn-outline-secondary btn-sm" @click="nudgeSpeed(5)">+5%</button>
+                    </div>
+
+                    <div class="mb-2 fw-bold">Progressive speed (loop practice)</div>
+                    <div class="form-check form-switch mb-2">
+                        <input class="form-check-input" type="checkbox" id="autoProgressToggle" v-model="autoProgress" />
+                        <label class="form-check-label" for="autoProgressToggle">Increase speed each loop</label>
+                    </div>
+                    <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
+                        <label class="mb-0">Increment</label>
+                        <input type="number" class="form-control form-control-sm" style="width: 80px" min="1" max="50" step="1" v-model.number="progressIncrement" />
+                        <span>%</span>
+                        <label class="mb-0 ms-2">Max</label>
+                        <input type="number" class="form-control form-control-sm" style="width: 90px" min="20" max="1000" step="5" v-model.number="progressMax" />
+                        <span>%</span>
+                    </div>
+                    <div class="mb-2 text-info">
+                        Speed: {{ speed }}% &middot; Loops: {{ loopCount }}
+                    </div>
+                    <div class="mb-2 text-muted small">
+                        Highlight bars, turn on <strong>Loop</strong> and <strong>Count in</strong>, then arm "Increase speed each loop".
+                    </div>
+                    <button class="btn btn-outline-secondary btn-sm" @click="resetProgress()">Reset</button>
                 </div>
             </div>
 

@@ -1,7 +1,7 @@
 <script>
 import { defineComponent } from "vue";
 import { notify } from "@kyvg/vue3-notification";
-import { baseURL, getSetting } from "../app.js";
+import { baseURL, checkFetch, getSetting } from "../app.js";
 import { isLoggedIn } from "../auth-client.js";
 import TabItem from "../components/TabItem.vue";
 
@@ -18,6 +18,8 @@ export default defineComponent({
             searchQuery: "",
             setting: {},
             recentLimit: 20,
+            songsterrUrl: "",
+            importing: false,
         };
     },
 
@@ -110,6 +112,38 @@ export default defineComponent({
             this.tabList = [...this.tabList];
         },
 
+        async importFromSongsterr() {
+            if (!this.songsterrUrl.trim()) {
+                return;
+            }
+            this.importing = true;
+            try {
+                const res = await fetch(baseURL + "/api/import/songsterr", {
+                    method: "POST",
+                    credentials: "include",
+                    headers: {
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({ url: this.songsterrUrl.trim() }),
+                });
+                await checkFetch(res);
+                const data = await res.json();
+                notify({
+                    text: "Tab imported successfully",
+                    type: "success",
+                });
+                this.songsterrUrl = "";
+                this.$router.push(`/tab/${data.id}`);
+            } catch (e) {
+                notify({
+                    text: e.message || "Import failed",
+                    type: "error",
+                });
+            } finally {
+                this.importing = false;
+            }
+        },
+
         async deleteTab(id, title, artist) {
             if (!confirm(`Are you sure you want to delete ${artist} - ${title}?`)) return;
 
@@ -169,6 +203,26 @@ export default defineComponent({
                             aria-label="Clear search"
                         >
                             ✕
+                        </button>
+                    </div>
+                </div>
+
+                <div class="import-section mb-3 pe-3 ps-3">
+                    <div class="input-group">
+                        <input
+                            type="text"
+                            class="form-control"
+                            v-model="songsterrUrl"
+                            placeholder="Songsterr URL (e.g. https://www.songsterr.com/a/wsa/...)"
+                            aria-label="Songsterr URL"
+                        />
+                        <button
+                            class="btn btn-primary"
+                            type="button"
+                            @click="importFromSongsterr"
+                            :disabled="importing || !songsterrUrl.trim()"
+                        >
+                            {{ importing ? "Importing..." : "Import from Songsterr" }}
                         </button>
                     </div>
                 </div>

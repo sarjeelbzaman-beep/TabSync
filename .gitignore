@@ -8,3 +8,8 @@ node_modules
 .env
 test-results/
 playwright-report/
+
+# Python (auto-sync worker)
+.venv/
+__pycache__/
+*.pyc

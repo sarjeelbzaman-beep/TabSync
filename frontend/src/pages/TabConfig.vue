@@ -31,6 +31,12 @@ export default defineComponent({
             separateBusy: false,
             separateJob: null,
             separatePollTimer: null,
+            autoSyncingFilename: null,
+            audioSearchQuery: "",
+            spotifyResults: [],
+            youtubeResults: [],
+            audioSearching: false,
+            audioDownloadingId: null,
         };
     },
     async mounted() {
@@ -72,6 +78,14 @@ export default defineComponent({
                 this.audioList = data.audioList;
                 this.filePath = data.filePath;
                 this.showOpenButtons = data.showOpenButtons;
+
+                // Pre-fill the audio search with the tab's artist + title.
+                if (!this.audioSearchQuery) {
+                    this.audioSearchQuery = [data.tab.artist, data.tab.title]
+                        .filter(Boolean)
+                        .join(" ")
+                        .trim();
+                }
             } finally {
                 this.isLoading = false;
             }
@@ -299,6 +313,99 @@ export default defineComponent({
                 });
             } catch (e) {
                 generalError(e);
+            }
+        },
+
+        async autoSync(audio) {
+            try {
+                this.autoSyncingFilename = audio.filename;
+                const tabID = this.tab.id;
+                const encoded = encodeURIComponent(audio.filename);
+                const res = await fetch(baseURL + `/api/tab/${tabID}/audio/${encoded}/auto-sync`, {
+                    method: "POST",
+                    credentials: "include",
+                });
+                await checkFetch(res);
+                const data = await res.json();
+                const conf = data.confidenceLevel || "unknown";
+                const parts = [`Auto-sync complete (${data.syncMethod} sync, confidence: ${conf})`];
+                if (data.hasRepeats) {
+                    parts.push("This tab uses repeats — verify the sync.");
+                }
+                if (conf === "poor") {
+                    parts.push("Low confidence — verify the sync or adjust the offset.");
+                }
+                notify({
+                    text: parts.join(" "),
+                    type: data.hasRepeats || conf === "poor" ? "warning" : "success",
+                });
+                await this.load();
+            } catch (e) {
+                generalError(e);
+            } finally {
+                this.autoSyncingFilename = null;
+            }
+        },
+
+        async searchAudio() {
+            const q = this.audioSearchQuery.trim();
+            if (!q) {
+                return;
+            }
+            this.audioSearching = true;
+            this.spotifyResults = [];
+            this.youtubeResults = [];
+            try {
+                const res = await fetch(
+                    baseURL + `/api/import/audio/search?q=${encodeURIComponent(q)}`,
+                    { credentials: "include" },
+                );
+                await checkFetch(res);
+                const data = await res.json();
+                this.spotifyResults = data.spotify || [];
+                this.youtubeResults = data.youtube || [];
+            } catch (e) {
+                generalError(e);
+            } finally {
+                this.audioSearching = false;
+            }
+        },
+
+        async downloadAudio(result, source) {
+            try {
+                this.audioDownloadingId = result.id;
+                const res = await fetch(baseURL + "/api/import/audio", {
+                    method: "POST",
+                    credentials: "include",
+                    headers: {
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({
+                        tabId: this.tab.id,
+                        url: result.webpageUrl,
+                        source: source || "youtube",
+                    }),
+                });
+                await checkFetch(res);
+                const dl = await res.json();
+                notify({
+                    text: "Audio downloaded and attached",
+                    type: "success",
+                });
+                this.spotifyResults = [];
+                this.youtubeResults = [];
+                this.audioSearchQuery = "";
+                await this.load();
+
+                // Auto-sync the freshly downloaded audio so it is ready to play.
+                const added = this.audioList.find((a) => a.filename === dl.filename);
+                if (added) {
+                    await this.autoSync(added);
+                }
+            } catch (e) {
+                generalError(e);
+            } finally {
+                this.audioDownloadingId = null;
             }
         },
 
@@ -544,6 +651,17 @@ export default defineComponent({
             return baseURL + `/api/tab/${tabID}/audio/${encodeURIComponent(filename)}`;
         },
 
+        exportGpUrl(audio) {
+            return baseURL + `/api/tab/${this.tabID}/export-gp/${encodeURIComponent(audio.filename)}`;
+        },
+
+        testInPlayer(audio) {
+            this.$router.push({
+                path: `/tab/${this.tabID}`,
+                query: { audio: "audio-" + audio.filename },
+            });
+        },
+
         async openFolder() {
             try {
                 const res = await fetch(baseURL + `/api/tab/${this.tabID}/open-folder`, {
@@ -692,6 +810,78 @@ export default defineComponent({
             <div class="mb-5">
                 <h3 class="mb-5">Audio files</h3>
 
+                <div class="mb-4">
+                    <label class="form-label">Search for the song (Spotify + YouTube)</label>
+                    <div class="input-group mb-2">
+                        <input
+                            type="text"
+                            class="form-control"
+                            v-model="audioSearchQuery"
+                            placeholder="Search e.g. Artist - Title"
+                            @keyup.enter="searchAudio"
+                        />
+                        <button
+                            class="btn btn-primary"
+                            type="button"
+                            @click="searchAudio"
+                            :disabled="audioSearching"
+                        >
+                            {{ audioSearching ? "Searching..." : "Search" }}
+                        </button>
+                    </div>
+
+                    <div v-if="spotifyResults.length" class="mb-3">
+                        <div class="fw-bold mb-1">Spotify</div>
+                        <div class="list-group">
+                            <div
+                                v-for="r in spotifyResults"
+                                :key="'sp-' + r.id"
+                                class="list-group-item d-flex justify-content-between align-items-center"
+                            >
+                                <div>
+                                    <div>{{ r.title }}</div>
+                                    <div class="text-muted small">
+                                        {{ r.uploader }}<template v-if="r.album"> · {{ r.album }}</template>
+                                        · {{ Math.floor(r.duration / 60) }}:{{ String(r.duration % 60).padStart(2, "0") }}
+                                    </div>
+                                </div>
+                                <button
+                                    class="btn btn-sm btn-outline-primary"
+                                    @click="downloadAudio(r, 'spotify')"
+                                    :disabled="audioDownloadingId === r.id"
+                                >
+                                    {{ audioDownloadingId === r.id ? "Downloading..." : "Download" }}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div v-if="youtubeResults.length" class="mb-3">
+                        <div class="fw-bold mb-1">YouTube</div>
+                        <div class="list-group">
+                            <div
+                                v-for="r in youtubeResults"
+                                :key="'yt-' + r.id"
+                                class="list-group-item d-flex justify-content-between align-items-center"
+                            >
+                                <div>
+                                    <div>{{ r.title }}</div>
+                                    <div class="text-muted small">
+                                        {{ r.uploader }} · {{ Math.floor(r.duration / 60) }}:{{ String(r.duration % 60).padStart(2, "0") }}
+                                    </div>
+                                </div>
+                                <button
+                                    class="btn btn-sm btn-outline-primary"
+                                    @click="downloadAudio(r, 'youtube')"
+                                    :disabled="audioDownloadingId === r.id"
+                                >
+                                    {{ audioDownloadingId === r.id ? "Downloading..." : "Download" }}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <div class="mb-5">
                     <div v-for="audio in audioList" class="audio-item mb-3 pb-3" :key="audio.id">
                         <div>
@@ -753,7 +943,28 @@ export default defineComponent({
                                     </div>
                                 </div>
                             </div>
+                            <button
+                                class="btn btn-outline-primary me-2"
+                                @click.prevent="autoSync(audio)"
+                                :disabled="autoSyncingFilename !== null"
+                            >
+                                {{ autoSyncingFilename === audio.filename ? "Syncing..." : "Auto Sync" }}
+                            </button>
                             <button class="btn btn-primary" @click.prevent="saveAudio(audio)">Save</button>
+                            <a
+                                class="btn btn-outline-secondary ms-2"
+                                :href="exportGpUrl(audio)"
+                                title="Download a Guitar Pro file with this audio embedded and synced"
+                            >
+                                Export .gp
+                            </a>
+                            <button
+                                class="btn btn-outline-info ms-2"
+                                @click.prevent="testInPlayer(audio)"
+                                title="Open the player with this audio selected and synced"
+                            >
+                                Test in Player
+                            </button>
                         </div>
                         <div class="buttons">
                             <div class="btn-group">

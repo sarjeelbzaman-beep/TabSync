@@ -14,6 +14,15 @@ const configJSONPath = path.join(dataDir, "config.json");
 export const auth = betterAuth({
     database: db,
     secret: await getSecretKey(),
+    // Keep the local single-user session effectively permanent so you are not
+    // logged out after the default 7 days. Cookies are capped at 400 days by
+    // the browser spec, so we set the max (~399 days) and let updateAge refresh
+    // the session (extending the expiry + re-issuing the cookie) once per day
+    // of activity. As long as you use the app within 399 days, it never lapses.
+    session: {
+        expiresIn: 399 * 24 * 60 * 60, // 399 days (seconds) - under the 400-day cookie cap
+        updateAge: 24 * 60 * 60, // refresh + re-issue the session once per day
+    },
     // Hono take care of this
     trustedOrigins: ["*"],
     emailAndPassword: {

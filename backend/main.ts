@@ -38,6 +38,10 @@ import "@std/dotenv/load";
 import { socketIO } from "./socket.ts";
 import * as cheerio from "cheerio";
 import { getSeparateJob, isModelInstalled, isOrtInstalled, isSeparateBusy, startMute, startSeparate } from "./separate.ts";
+import { importTabFromUrl } from "./songsterr/import-tab.ts";
+import { downloadAudioToTab, downloadSpotifyToTab, searchSpotify, searchYoutube } from "./audio-import.ts";
+import { autoSyncAudio } from "./sync/auto-sync.ts";
+import { exportGpWithAudio } from "./export-gp.ts";
 
 let httpServer: ServerType;
 
@@ -193,6 +197,80 @@ export async function main() {
             return c.json({
                 ok: true,
                 id,
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    // Import Tab from Songsterr URL
+    app.post("/api/import/songsterr", async (c) => {
+        try {
+            await checkLogin(c);
+
+            const body = await c.req.json();
+            const url = (body as { url?: unknown })?.url;
+            if (typeof url !== "string" || url.trim() === "") {
+                throw new Error("A Songsterr tab URL is required");
+            }
+
+            const { data, title, artist, filename } = await importTabFromUrl(url);
+            const id = await createTab(data, "gp", title, artist, filename);
+
+            return c.json({
+                ok: true,
+                id,
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    // Search for candidate audio recordings (YouTube + Spotify)
+    app.get("/api/import/audio/search", async (c) => {
+        try {
+            await checkLogin(c);
+
+            const query = c.req.query("q");
+            if (!query || query.trim() === "") {
+                throw new Error("A search query is required");
+            }
+
+            const [youtube, spotify] = await Promise.all([
+                searchYoutube(query).catch(() => []),
+                searchSpotify(query).catch(() => []),
+            ]);
+
+            return c.json({
+                ok: true,
+                youtube,
+                spotify,
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    // Download audio and attach it to a tab (source: youtube | spotify)
+    app.post("/api/import/audio", async (c) => {
+        try {
+            await checkLogin(c);
+
+            const body = await c.req.json();
+            const tabId = (body as { tabId?: unknown })?.tabId;
+            const url = (body as { url?: unknown })?.url;
+            const source = (body as { source?: unknown })?.source;
+            if (typeof tabId !== "string" || typeof url !== "string" || url.trim() === "") {
+                throw new Error("tabId and url are required");
+            }
+
+            const result = source === "spotify"
+                ? await downloadSpotifyToTab(tabId, url)
+                : await downloadAudioToTab(tabId, url);
+
+            return c.json({
+                ok: true,
+                ...result,
             });
         } catch (e) {
             return generalError(c, e);
@@ -419,6 +497,24 @@ export async function main() {
         }
     });
 
+    // Auto-sync audio to tab (compute + persist advanced sync points)
+    app.post("/api/tab/:id/audio/:filename/auto-sync", async (c) => {
+        try {
+            await checkLogin(c);
+            const id = c.req.param("id");
+            const filename = c.req.param("filename");
+            checkFilename(filename);
+
+            const result = await autoSyncAudio(id, filename);
+            return c.json({
+                ok: true,
+                ...result,
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
     // Save Audio (Metadata only)
     app.post("/api/tab/:id/audio/:filename", async (c) => {
         try {
@@ -540,6 +636,24 @@ export async function main() {
                 modelInstalled: isModelInstalled(),
                 ortInstalled: isOrtInstalled(),
                 job,
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    // Export a unified .gp (tab + embedded audio backing track + sync points)
+    app.get("/api/tab/:id/export-gp/:filename", async (c) => {
+        try {
+            await checkLogin(c);
+            const id = c.req.param("id");
+            const filename = c.req.param("filename");
+            checkFilename(filename);
+
+            const result = await exportGpWithAudio(id, filename);
+            return c.body(result.data as Uint8Array<ArrayBuffer>, 200, {
+                "Content-Type": "application/octet-stream",
+                "Content-Disposition": `attachment; filename="${encodeURIComponent(result.filename)}"`,
             });
         } catch (e) {
             return generalError(c, e);
