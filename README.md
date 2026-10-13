@@ -14,10 +14,6 @@ Open source, web based, self hostable guitar/bass tab viewer and player, similar
 <img width="600" alt="image" src="https://github.com/user-attachments/assets/d7859f4a-8ae0-41e2-bdeb-93b900cc0220" />
 <img width="200"  alt="image" src="https://github.com/user-attachments/assets/c980d516-8f6d-4cca-8a59-4a1a4cc75b1b" />
 
-## Live Demo
-
-https://its-mytabs.kuma.pet/tab/1?audio=youtube-VuKSlOT__9s&track=2
-
 ## Features
 
 - Free and open source (MIT License)
@@ -134,35 +130,6 @@ Tab Player Keyboard Shortcuts:
 | Arrow Right | Move cursor to the next bar                            | 1.5.0         |
 | Arrow Up    | Restart - Play from the start of the highlighted range | 1.5.0         |
 | S           | Play from the first bar containing notes (-2 offset)   | 1.5.0         |
-
-## Motivation
-
-A few months ago, I saw a music game called Rocksmith 2014 Remastered on sale on Steam. I bought it, grabbed my brother's abandoned bass, and started playing.
-
-I had 100+ hours in the game, and I loved it. However, I started to realize that I was just following the screen and hitting notes, I cannot actually do anything outside the game. So I decided to
-actually learn to play bass, learn how to read the tab.
-
-So I found many tools online such as `MuseScore`, `Soundslice`. Eventually, I subscribed to `Songsterr`, I absolutely love it, especial for its UI/UX. However, it is not perfect, many songs don't sync
-with youtube/audio source correctly, the cursor is confusing due to out-fo-sync issues. There is no manual sync feature. I have also looked into other tools like Soundslice, Guitar Pro 8, which offer
-sync tools, but they are hard to use. Since most of my favourite songs follow the bpm perfectly, I just want something that able to sync the first bar, and good to go.
-
-Plus, I am not a fan of subscription models.
-
-After searching, I could not find any open source projects that is similar to `Songsterr`, so I decided to make one for myself to learn bass.
-
-Don't forget to ⭐ this repo if you like it!
-
-## Side Notes
-
-The demo tab Hare no Hi ni (ハレの日に) by Reira Ushio (汐れいら), which is the ending song from the anime "The Fragrant Flower Blooms with Dignity" (薫る花は凛と咲く).
-
-Beautiful song, and I love the bass line.
-
-It was AI generated on Songsterr, and the bass tab was inaccurate, so I fixed it by my ear.
-
-Since I am a beginner, I re-arranged some parts (fewer slide) to make it easier to play. Hope you enjoy it too.
-
-Reddit post: https://www.reddit.com/r/selfhosted/comments/1nuisjc/i_built_a_selfhosted_guitarbass_tab_player
 
 ## Free Resources
 
