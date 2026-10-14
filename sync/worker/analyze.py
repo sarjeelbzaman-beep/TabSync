@@ -115,6 +115,10 @@ def main(timeline_path, audio_path, drums_path=None, method="auto"):
     y_detect = y
     if drums_path:
         y_detect, _ = librosa.load(drums_path, sr=22050, mono=True)
+    else:
+        # No isolated drums stem: emphasize percussive content so the drum-based
+        # alignment isn't swamped by sustained guitars/vocals.
+        y_detect = librosa.effects.percussive(y_detect, margin=3.0)
     env, grid_ms, raw_env = build_env_grid(y_detect, sr)
     peaks_ms = librosa.onset.onset_detect(
         onset_envelope=raw_env, sr=sr, hop_length=HOP, units="time"
@@ -136,6 +140,12 @@ def main(timeline_path, audio_path, drums_path=None, method="auto"):
         if b >= a:
             HIT[a:b + 1] = 1.0
 
+    # A real offset (where the tab's bar 0 lands in the audio) is essentially
+    # never negative, so constrain the search. This kills the spurious negative
+    # peaks that a dense/repetitive onset envelope produces.
+    MIN_OFFSET_MS = -1500.0
+    MAX_OFFSET_MS = n_env * grid_ms + 5000.0
+
     def best_offset_for_scale(scale):
         d = np.zeros(n_env, dtype=np.float32)
         idxs = np.rint(verify_ref * scale / grid_ms).astype(int)
@@ -144,8 +154,11 @@ def main(timeline_path, audio_path, drums_path=None, method="auto"):
             return 0.0, 0.0
         np.add.at(d, idxs, 1.0)
         corr = fftconvolve(HIT, d[::-1], mode="full")
-        k = int(np.argmax(corr))
-        off_ms = (k - (n_env - 1)) * grid_ms
+        shift = n_env - 1
+        lo = max(0, shift + int(round(MIN_OFFSET_MS / grid_ms)))
+        hi = min(len(corr) - 1, shift + int(round(MAX_OFFSET_MS / grid_ms)))
+        k = lo + int(np.argmax(corr[lo:hi + 1]))
+        off_ms = (k - shift) * grid_ms
         return off_ms, float(corr[k]) / idxs.size
 
     # --- SIMPLE: scale = 1.0, find the offset only. ---
