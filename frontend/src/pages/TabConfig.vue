@@ -316,12 +316,12 @@ export default defineComponent({
             }
         },
 
-        async autoSync(audio) {
+        async autoSync(audio, method = "auto") {
             try {
                 this.autoSyncingFilename = audio.filename;
                 const tabID = this.tab.id;
                 const encoded = encodeURIComponent(audio.filename);
-                const res = await fetch(baseURL + `/api/tab/${tabID}/audio/${encoded}/auto-sync`, {
+                const res = await fetch(baseURL + `/api/tab/${tabID}/audio/${encoded}/auto-sync?method=${method}`, {
                     method: "POST",
                     credentials: "include",
                 });
@@ -945,10 +945,19 @@ export default defineComponent({
                             </div>
                             <button
                                 class="btn btn-outline-primary me-2"
-                                @click.prevent="autoSync(audio)"
+                                @click.prevent="autoSync(audio, 'simple')"
                                 :disabled="autoSyncingFilename !== null"
+                                title="Offset-only sync (fast; best for most songs)"
                             >
-                                {{ autoSyncingFilename === audio.filename ? "Syncing..." : "Auto Sync" }}
+                                {{ autoSyncingFilename === audio.filename ? "Syncing..." : "Simple Sync" }}
+                            </button>
+                            <button
+                                class="btn btn-outline-primary me-2"
+                                @click.prevent="autoSync(audio, 'advanced')"
+                                :disabled="autoSyncingFilename !== null"
+                                title="Tempo-scale + per-bar drift sync (for songs whose tab BPM is rounded)"
+                            >
+                                {{ autoSyncingFilename === audio.filename ? "Syncing..." : "Advanced Sync" }}
                             </button>
                             <button class="btn btn-primary" @click.prevent="saveAudio(audio)">Save</button>
                             <a

@@ -505,7 +505,12 @@ export async function main() {
             const filename = c.req.param("filename");
             checkFilename(filename);
 
-            const result = await autoSyncAudio(id, filename);
+            const methodParam = c.req.query("method");
+            const method = methodParam === "simple" || methodParam === "advanced"
+                ? methodParam
+                : "auto";
+
+            const result = await autoSyncAudio(id, filename, method);
             return c.json({
                 ok: true,
                 ...result,

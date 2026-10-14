@@ -44,6 +44,7 @@ function toAdvancedSync(syncPoints: SyncPointResult[]): string {
 export async function autoSyncAudio(
     tabId: string,
     filename: string,
+    method: "auto" | "simple" | "advanced" = "auto",
 ): Promise<AutoSyncResult> {
     const tab = await getTab(tabId);
 
@@ -76,10 +77,7 @@ export async function autoSyncAudio(
         // No drums stem yet - use the full mix.
     }
 
-    const workerArgs = [workerScriptPath(), tmpTimeline, audioPath];
-    if (drumsArg) {
-        workerArgs.push(drumsArg);
-    }
+    const workerArgs = [workerScriptPath(), tmpTimeline, audioPath, drumsArg ?? "-", method];
 
     let result: {
         syncMethod?: string;

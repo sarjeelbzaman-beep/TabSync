@@ -107,7 +107,7 @@ def level_for(z):
     return "poor"
 
 
-def main(timeline_path, audio_path, drums_path=None):
+def main(timeline_path, audio_path, drums_path=None, method="auto"):
     timeline = load_timeline(timeline_path)
     ref_ms = pick_reference_times(timeline)
 
@@ -149,84 +149,94 @@ def main(timeline_path, audio_path, drums_path=None):
         return off_ms, float(corr[k]) / idxs.size
 
     # --- SIMPLE: scale = 1.0, find the offset only. ---
-    simple_offset, simple_hr = best_offset_for_scale(1.0)
+    simple_offset, _ = best_offset_for_scale(1.0)
     simple_z = confidence_z(peaks_ms, verify_ref, 1.0, simple_offset)
 
     # --- ADVANCED: search the tempo scale, then bounded cumulative drift. ---
-    best = None
-    for scale in np.linspace(1 - SCALE_SPAN, 1 + SCALE_SPAN, SCALE_STEPS):
-        off_ms, hr = best_offset_for_scale(scale)
-        if best is None or hr > best[2]:
-            best = (float(scale), float(off_ms), float(hr))
-    a_scale, a_off, _ = best
+    a_scale, a_off = 1.0, simple_offset
+    a_deltas = np.zeros(n_bars)
+    adv_z = 0.0
+    if method != "simple":
+        best = None
+        for scale in np.linspace(1 - SCALE_SPAN, 1 + SCALE_SPAN, SCALE_STEPS):
+            off_ms, hr = best_offset_for_scale(scale)
+            if best is None or hr > best[2]:
+                best = (float(scale), float(off_ms), float(hr))
+        a_scale, a_off, _ = best
 
-    fine = None
-    for sc in np.linspace(a_scale - 0.004, a_scale + 0.004, 17):
-        for off in np.arange(a_off - 300, a_off + 301, 25):
-            hr = hit_rate(peaks_ms, verify_ref, sc, off)
-            if fine is None or hr > fine[2]:
-                fine = (sc, off, hr)
-    if fine is not None:
-        a_scale, a_off = fine[0], fine[1]
+        fine = None
+        for sc in np.linspace(a_scale - 0.004, a_scale + 0.004, 17):
+            for off in np.arange(a_off - 300, a_off + 301, 25):
+                hr = hit_rate(peaks_ms, verify_ref, sc, off)
+                if fine is None or hr > fine[2]:
+                    fine = (sc, off, hr)
+        if fine is not None:
+            a_scale, a_off = fine[0], fine[1]
 
-    deltas = np.zeros(n_bars)
-    onset_times = np.asarray([o["timeMs"] for o in (timeline.get("drumOnsets") or timeline.get("noteOnsets") or [])])
-    if onset_times.size > 0 and n_bars > 1:
-        window_bars = 8
-        anchors = list(range(0, n_bars, window_bars))
-        if anchors[-1] != n_bars - 1:
-            anchors.append(n_bars - 1)
-        numerator = bars[0].get("numerator") or 4
-        bar_dur = bars[1]["startMs"] - bars[0]["startMs"]
-        search = min(1000.0, (bar_dur / max(1, numerator)) / 2.0)
-        prev_off = a_off
-        anchor_deltas = []
-        for a in anchors:
-            lo = max(0, min(a - window_bars // 2, n_bars - window_bars))
-            hi = min(n_bars, lo + window_bars)
-            s, e = bars[lo]["startMs"], bars[hi - 1]["endMs"]
-            bo = onset_times[(onset_times >= s) & (onset_times < e)]
-            if bo.size == 0:
-                anchor_deltas.append(prev_off - a_off)
-                continue
-            best_d, best_s = 0.0, -1e18
-            for d in np.arange(-search, search + 1, 5.0):
-                sc = score_alignment(env, bo, a_scale, prev_off + d)
-                if sc > best_s:
-                    best_s, best_d = sc, float(d)
-            off_i = prev_off + best_d
-            prev_off = off_i
-            anchor_deltas.append(off_i - a_off)
-        deltas = np.interp(np.arange(n_bars), anchors, anchor_deltas)
-    adv_z = confidence_z(peaks_ms, verify_ref, a_scale, a_off)
+        onset_times = np.asarray([o["timeMs"] for o in (timeline.get("drumOnsets") or timeline.get("noteOnsets") or [])])
+        if onset_times.size > 0 and n_bars > 1:
+            window_bars = 8
+            anchors = list(range(0, n_bars, window_bars))
+            if anchors[-1] != n_bars - 1:
+                anchors.append(n_bars - 1)
+            numerator = bars[0].get("numerator") or 4
+            bar_dur = bars[1]["startMs"] - bars[0]["startMs"]
+            search = min(1000.0, (bar_dur / max(1, numerator)) / 2.0)
+            prev_off = a_off
+            anchor_deltas = []
+            for a in anchors:
+                lo = max(0, min(a - window_bars // 2, n_bars - window_bars))
+                hi = min(n_bars, lo + window_bars)
+                s, e = bars[lo]["startMs"], bars[hi - 1]["endMs"]
+                bo = onset_times[(onset_times >= s) & (onset_times < e)]
+                if bo.size == 0:
+                    anchor_deltas.append(prev_off - a_off)
+                    continue
+                best_d, best_s = 0.0, -1e18
+                for d in np.arange(-search, search + 1, 5.0):
+                    sc = score_alignment(env, bo, a_scale, prev_off + d)
+                    if sc > best_s:
+                        best_s, best_d = sc, float(d)
+                off_i = prev_off + best_d
+                prev_off = off_i
+                anchor_deltas.append(off_i - a_off)
+            a_deltas = np.interp(np.arange(n_bars), anchors, anchor_deltas)
+        adv_z = confidence_z(peaks_ms, verify_ref, a_scale, a_off)
 
-    # --- Decide: default to SIMPLE; only promote to advanced when simple is
-    #     weak AND (a) the tab tempo genuinely differs from the audio and (b)
-    #     advanced is clearly better. ---
-    scale_is_negligible = abs(a_scale - 1.0) < 0.0015
-    if simple_z >= SIMPLE_Z_THRESHOLD or scale_is_negligible:
-        method = "simple"
-        conf_z = simple_z
-    elif adv_z >= simple_z + ADV_Z_MARGIN:
-        method = "advanced"
-        conf_z = adv_z
+    # --- Choose the method. ---
+    if method == "simple":
+        chosen, conf_z = "simple", simple_z
+    elif method == "advanced":
+        chosen, conf_z = "advanced", adv_z
     else:
-        method = "simple"
-        conf_z = simple_z
+        # auto: default to SIMPLE; only promote when simple is weak AND the tab
+        # tempo genuinely differs AND advanced is clearly better.
+        scale_is_negligible = abs(a_scale - 1.0) < 0.0015
+        if simple_z >= SIMPLE_Z_THRESHOLD or scale_is_negligible:
+            chosen, conf_z = "simple", simple_z
+        elif adv_z >= simple_z + ADV_Z_MARGIN:
+            chosen, conf_z = "advanced", adv_z
+        else:
+            chosen, conf_z = "simple", simple_z
+
+    if chosen == "simple":
+        f_scale, f_off, f_deltas = 1.0, simple_offset, np.zeros(n_bars)
+    else:
+        f_scale, f_off, f_deltas = a_scale, a_off, a_deltas
 
     sync_points = []
     for i, bar in enumerate(bars):
-        audio_ms = a_off + a_scale * bar["startMs"] + float(deltas[i])
+        audio_ms = f_off + f_scale * bar["startMs"] + float(f_deltas[i])
         sync_points.append({"bar": bar["index"], "ms": round(audio_ms)})
 
     result = {
-        "syncMethod": method,
+        "syncMethod": chosen,
         "simpleSync": round(simple_offset),
         "tabBpm": tab_bpm,
         "audioBpm": audio_bpm,
-        "scale": a_scale,
-        "offsetMs": round(a_off, 1),
-        "driftRangeMs": [round(float(deltas.min()), 1), round(float(deltas.max()), 1)],
+        "scale": f_scale,
+        "offsetMs": round(f_off, 1),
+        "driftRangeMs": [round(float(f_deltas.min()), 1), round(float(f_deltas.max()), 1)],
         "simpleConfidenceZ": round(simple_z, 2),
         "advancedConfidenceZ": round(adv_z, 2),
         "confidenceZ": round(conf_z, 2),
@@ -239,6 +249,8 @@ def main(timeline_path, audio_path, drums_path=None):
 
 if __name__ == "__main__":
     if len(sys.argv) < 3:
-        print("usage: analyze.py <timeline.json> <audio> [drums]", file=sys.stderr)
+        print("usage: analyze.py <timeline.json> <audio> [drums|-] [auto|simple|advanced]", file=sys.stderr)
         sys.exit(2)
-    main(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
+    drums_arg = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] != "-" else None
+    method_arg = sys.argv[4] if len(sys.argv) > 4 else "auto"
+    main(sys.argv[1], sys.argv[2], drums_arg, method_arg)
