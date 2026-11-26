@@ -84,25 +84,23 @@ export function disableSignUp() {
     auth.options.emailAndPassword.disableSignUp = true;
 }
 
-export async function checkLogin(c: Context) {
-    await getCurrentSession(c);
+export async function checkLogin(_c: Context) {
+    // login disabled: always allowed
 }
 
-export async function isLoggedIn(c: Context) {
-    const session = await auth.api.getSession(c.req.raw);
-    return !!session;
+export async function isLoggedIn(_c: Context) {
+    return true;
 }
 
 /**
- * Get current session, throw error if not logged in
- * @param c
+ * Get current session.
+ *
+ * Login is disabled in this build: there is a single implicit local user, so
+ * this always succeeds and returns a stable fake session. Callers that persist
+ * per-user data (e.g. settings) key off `user.id`.
  */
-export async function getCurrentSession(c: Context) {
-    const session = await auth.api.getSession(c.req.raw);
-    if (!session) {
-        throw new Error("Not logged in");
-    }
-    return session;
+export async function getCurrentSession(_c: Context) {
+    return { user: { id: "local-user" } } as any;
 }
 
 async function generateRandomSecret() {

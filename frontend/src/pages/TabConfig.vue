@@ -1,7 +1,7 @@
 <script>
 import { defineComponent } from "vue";
 import { baseURL, checkFetch, convertAlphaTexSyncPoint, generalError } from "../app.js";
-import { notify } from "@kyvg/vue3-notification";
+import { notify } from "../notify.js";
 import Vue3Dropzone from "@jaxtheprime/vue3-dropzone";
 import { supportedAudioFormatCommaString, supportedFormatCommaString } from "../../../backend/common.js";
 import SyncOptions from "../components/SyncOptions.vue";
@@ -37,6 +37,13 @@ export default defineComponent({
             youtubeResults: [],
             audioSearching: false,
             audioDownloadingId: null,
+            songsterrSources: null,
+            songsterrApplying: null,
+            songsterrShowAll: false,
+            // Which sync UI to show: Songsterr's exact timing (when this tab has
+            // reference sources) or the manual/auto Simple + Advanced controls.
+            syncMode: "manual",
+            syncModeInitialized: false,
         };
     },
     async mounted() {
@@ -48,6 +55,10 @@ export default defineComponent({
         } catch (e) {
             generalError(e);
         }
+
+        // Load the exact (Songsterr reference) audio sources, if this tab has a
+        // Songsterr origin.
+        await this.loadSongsterrSources();
 
         // Resume polling if a separation job is already running (e.g. page reload)
         try {
@@ -347,6 +358,50 @@ export default defineComponent({
             }
         },
 
+        async loadSongsterrSources() {
+            try {
+                const res = await fetch(baseURL + `/api/tab/${this.tabID}/songsterr-sources`, {
+                    credentials: "include",
+                });
+                await checkFetch(res);
+                this.songsterrSources = await res.json();
+            } catch (e) {
+                this.songsterrSources = { available: false };
+            }
+
+            // Default to Songsterr's exact timing whenever it is available. The
+            // user can switch to the manual controls with the toggle above the
+            // audio list.
+            if (!this.syncModeInitialized) {
+                this.syncMode = this.songsterrSources?.available ? "songsterr" : "manual";
+                this.syncModeInitialized = true;
+            }
+        },
+
+        async applySongsterrSource(source) {
+            try {
+                this.songsterrApplying = source.videoId;
+                const res = await fetch(baseURL + `/api/tab/${this.tabID}/songsterr-sources`, {
+                    method: "POST",
+                    credentials: "include",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ videoId: source.videoId }),
+                });
+                await checkFetch(res);
+                const data = await res.json();
+                notify({
+                    text: `Downloaded and synced to Songsterr's timing (${data.mappedPoints} bars, exact).`,
+                    type: "success",
+                });
+                await this.load();
+                this.syncMode = "songsterr";
+            } catch (e) {
+                generalError(e);
+            } finally {
+                this.songsterrApplying = null;
+            }
+        },
+
         async searchAudio() {
             const q = this.audioSearchQuery.trim();
             if (!q) {
@@ -364,6 +419,20 @@ export default defineComponent({
                 const data = await res.json();
                 this.spotifyResults = data.spotify || [];
                 this.youtubeResults = data.youtube || [];
+
+                const errors = data.errors || {};
+                if (errors.youtube) {
+                    notify({
+                        text: "YouTube search failed: " + errors.youtube,
+                        type: "warning",
+                    });
+                }
+                if (errors.spotify) {
+                    notify({
+                        text: "Spotify search failed: " + errors.spotify,
+                        type: "warning",
+                    });
+                }
             } catch (e) {
                 generalError(e);
             } finally {
@@ -807,8 +876,84 @@ export default defineComponent({
                 </div>
             </div>
 
+            <div
+                class="mb-5 songsterr-box"
+                v-if="songsterrSources && songsterrSources.available && songsterrSources.sources && songsterrSources.sources.length"
+            >
+                <h3 class="mb-2">Songsterr exact sync
+                    <span class="badge bg-success align-middle">recommended</span>
+                </h3>
+                <p class="text-secondary">
+                    Songsterr publishes exact measure-by-measure timing for these recordings of
+                    <strong>{{ songsterrSources.artist }} - {{ songsterrSources.title }}</strong>.
+                    Pick one and it downloads the audio and locks the tab to it — no guesswork.
+                </p>
+                <div v-if="songsterrSources.error" class="alert alert-warning">{{ songsterrSources.error }}</div>
+                <div class="list-group">
+                    <div
+                        v-for="s in (songsterrShowAll ? songsterrSources.sources : songsterrSources.sources.slice(0, 4))"
+                        :key="s.videoId + '-' + s.pointCount"
+                        class="list-group-item d-flex justify-content-between align-items-center"
+                    >
+                        <div>
+                            <div>
+                                {{ s.label }}
+                                <span v-if="s.matchesTab" class="badge bg-success">exact</span>
+                                <span v-else class="badge bg-secondary">may be inaccurate</span>
+                            </div>
+                            <div class="text-muted small">
+                                {{ s.pointCount }} measures ·
+                                <a :href="`https://www.youtube.com/watch?v=${s.videoId}`" target="_blank">{{ s.videoId }}</a>
+                            </div>
+                        </div>
+                        <button
+                            class="btn btn-sm btn-primary"
+                            :disabled="songsterrApplying !== null || audioDownloadingId !== null"
+                            @click="applySongsterrSource(s)"
+                        >
+                            {{ songsterrApplying === s.videoId ? "Downloading..." : "Use this" }}
+                        </button>
+                    </div>
+                </div>
+                <button
+                    v-if="songsterrSources.sources.length > 4"
+                    class="btn btn-sm btn-link px-0 mt-1"
+                    @click="songsterrShowAll = !songsterrShowAll"
+                >
+                    {{ songsterrShowAll ? "Show fewer" : `Show all ${songsterrSources.sources.length} sources` }}
+                </button>
+            </div>
+
             <div class="mb-5">
                 <h3 class="mb-5">Audio files</h3>
+
+                <div v-if="songsterrSources && songsterrSources.available" class="sync-mode-switch mb-4">
+                    <div class="text-secondary small mb-1">Sync method</div>
+                    <div class="btn-group" role="group" aria-label="Sync method">
+                        <button
+                            type="button"
+                            class="btn btn-sm"
+                            :class="syncMode === 'songsterr' ? 'btn-primary' : 'btn-outline-secondary'"
+                            @click="syncMode = 'songsterr'"
+                        >
+                            Songsterr exact
+                        </button>
+                        <button
+                            type="button"
+                            class="btn btn-sm"
+                            :class="syncMode === 'manual' ? 'btn-primary' : 'btn-outline-secondary'"
+                            @click="syncMode = 'manual'"
+                        >
+                            Manual / auto
+                        </button>
+                    </div>
+                    <div v-if="syncMode === 'songsterr'" class="text-muted small mt-1">
+                        Using Songsterr's measure-by-measure timing. Pick a source in the panel above to (re)apply it.
+                    </div>
+                    <div v-else class="text-muted small mt-1">
+                        Choose Simple or Advanced sync for each audio file.
+                    </div>
+                </div>
 
                 <div class="mb-4">
                     <label class="form-label">Search for the song (Spotify + YouTube)</label>
@@ -893,6 +1038,7 @@ export default defineComponent({
                         </div>
                         <div class="info">
                             <SyncOptions
+                                v-if="syncMode === 'manual'"
                                 :syncMethod="audio.syncMethod"
                                 :simpleSync="audio.simpleSync"
                                 :advancedSync="audio.advancedSync"
@@ -944,6 +1090,7 @@ export default defineComponent({
                                 </div>
                             </div>
                             <button
+                                v-if="syncMode === 'manual'"
                                 class="btn btn-outline-primary me-2"
                                 @click.prevent="autoSync(audio, 'simple')"
                                 :disabled="autoSyncingFilename !== null"
@@ -952,6 +1099,7 @@ export default defineComponent({
                                 {{ autoSyncingFilename === audio.filename ? "Syncing..." : "Simple Sync" }}
                             </button>
                             <button
+                                v-if="syncMode === 'manual'"
                                 class="btn btn-outline-primary me-2"
                                 @click.prevent="autoSync(audio, 'advanced')"
                                 :disabled="autoSyncingFilename !== null"
@@ -959,7 +1107,7 @@ export default defineComponent({
                             >
                                 {{ autoSyncingFilename === audio.filename ? "Syncing..." : "Advanced Sync" }}
                             </button>
-                            <button class="btn btn-primary" @click.prevent="saveAudio(audio)">Save</button>
+                            <button v-if="syncMode === 'manual'" class="btn btn-primary" @click.prevent="saveAudio(audio)">Save</button>
                             <a
                                 class="btn btn-outline-secondary ms-2"
                                 :href="exportGpUrl(audio)"
@@ -1042,6 +1190,19 @@ export default defineComponent({
 </template>
 
 <style scoped lang="scss">
+.songsterr-box {
+    border: 1px solid #2e7d32;
+    border-radius: 6px;
+    padding: 12px 14px;
+}
+
+.sync-mode-switch {
+    border: 1px solid #444;
+    border-radius: 6px;
+    padding: 10px 12px;
+    max-width: 520px;
+}
+
 .menu {
     display: flex;
     gap: 10px;

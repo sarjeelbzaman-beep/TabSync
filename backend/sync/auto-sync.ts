@@ -1,7 +1,8 @@
 import * as path from "@std/path";
 import { getTab, getTabFilePath, updateAudio } from "../tab.ts";
-import { getSourceDir, tabDir } from "../util.ts";
+import { dataDir, getSourceDir, getWorkerScriptDir, tabDir } from "../util.ts";
 import { extractTimeline } from "../songsterr/timeline.ts";
+import { resolvePython } from "../tools.ts";
 
 interface SyncPointResult {
     bar: number;
@@ -24,13 +25,33 @@ export interface AutoSyncResult {
     advancedConfidenceZ: number;
 }
 
-function workerPythonPath(): string {
-    const ext = Deno.build.os === "windows" ? "Scripts/python.exe" : "bin/python";
-    return path.join(getSourceDir(), "sync", "worker", ".venv", ext);
+async function workerScriptPath(): Promise<string> {
+    return path.join(await getWorkerScriptDir(), "analyze.py");
 }
 
-function workerScriptPath(): string {
-    return path.join(getSourceDir(), "sync", "worker", "analyze.py");
+/**
+ * Prefer the isolated worker virtualenv, but fall back to a system Python so the
+ * app still runs if the venv has not been created (the worker deps must then be
+ * installed in that interpreter).
+ */
+async function resolveWorkerPython(): Promise<string> {
+    const ext = Deno.build.os === "windows" ? "Scripts/python.exe" : "bin/python";
+    const candidates: string[] = [];
+    if (Deno.build.standalone) {
+        // A venv shipped next to the .exe (real files on disk).
+        candidates.push(path.join(path.dirname(Deno.execPath()), "sync", "worker", ".venv", ext));
+        candidates.push(path.join(dataDir, "worker", ".venv", ext));
+    }
+    candidates.push(path.join(getSourceDir(), "sync", "worker", ".venv", ext));
+    for (const candidate of candidates) {
+        try {
+            await Deno.stat(candidate);
+            return candidate;
+        } catch {
+            // keep looking
+        }
+    }
+    return await resolvePython();
 }
 
 function toAdvancedSync(syncPoints: SyncPointResult[]): string {
@@ -77,7 +98,7 @@ export async function autoSyncAudio(
         // No drums stem yet - use the full mix.
     }
 
-    const workerArgs = [workerScriptPath(), tmpTimeline, audioPath, drumsArg ?? "-", method];
+    const workerArgs = [await workerScriptPath(), tmpTimeline, audioPath, drumsArg ?? "-", method];
 
     let result: {
         syncMethod?: string;
@@ -93,7 +114,8 @@ export async function autoSyncAudio(
         advancedConfidenceZ?: number;
     };
     try {
-        const command = new Deno.Command(workerPythonPath(), {
+        const python = await resolveWorkerPython();
+        const command = new Deno.Command(python, {
             args: workerArgs,
             stdout: "piped",
             stderr: "piped",
@@ -103,6 +125,12 @@ export async function autoSyncAudio(
         const stderrText = new TextDecoder().decode(stderr);
 
         if (code !== 0) {
+            if (/ModuleNotFoundError|No module named/i.test(stderrText)) {
+                throw new Error(
+                    "The sync engine's Python dependencies are missing. Install them with:\n" +
+                        `  "${python}" -m pip install -r sync/worker/requirements.txt`,
+                );
+            }
             throw new Error(
                 `auto-sync worker failed (${code}): ${stderrText.trim() || stdoutText.trim()}`,
             );

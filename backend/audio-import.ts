@@ -1,7 +1,9 @@
 import * as path from "@std/path";
 import * as fs from "@std/fs";
+import sanitize from "sanitize-filename";
 import { addAudio, getTab } from "./tab.ts";
-import { getSourceDir, tabDir } from "./util.ts";
+import { getWorkerScriptDir, tabDir } from "./util.ts";
+import { resolveFfmpeg, resolvePython, resolveSpotdl, resolveYtDlp, toolEnv } from "./tools.ts";
 
 export interface AudioSearchResult {
     id: string;
@@ -15,8 +17,12 @@ export interface AudioSearchResult {
 /** Return a filename that does not clash with existing audio in the tab folder. */
 async function uniqueAudioName(tabId: string, base: string): Promise<string> {
     const dir = path.join(tabDir, tabId);
-    const parsed = path.parse(base);
-    let name = base;
+    // Titles can contain characters that are illegal in paths on Windows and
+    // macOS (e.g. the quotes in `Song "Title"`). Strip them *before* any fs
+    // call, otherwise `fs.exists` fails with `os error 123`.
+    const safeBase = sanitize(base).trim() || "audio.mp3";
+    const parsed = path.parse(safeBase);
+    let name = safeBase;
     let i = 2;
     while (await fs.exists(path.join(dir, name))) {
         name = `${parsed.name} (${i})${parsed.ext}`;
@@ -28,8 +34,19 @@ async function uniqueAudioName(tabId: string, base: string): Promise<string> {
 async function runYtDlp(
     args: string[],
 ): Promise<{ code: number; stdout: string; stderr: string }> {
-    const command = new Deno.Command("yt-dlp", {
-        args,
+    const bin = await resolveYtDlp();
+    const ffmpeg = await resolveFfmpeg();
+
+    // Point yt-dlp at a locally-resolved ffmpeg when it isn't on PATH, so
+    // audio extraction/conversion still works.
+    const prefix: string[] = [];
+    if (path.isAbsolute(ffmpeg)) {
+        prefix.push("--ffmpeg-location", path.dirname(ffmpeg));
+    }
+
+    const command = new Deno.Command(bin, {
+        args: [...prefix, ...args],
+        env: await toolEnv(),
         stdout: "piped",
         stderr: "piped",
     });
@@ -147,14 +164,14 @@ export async function downloadAudioToTab(
 
         const bytes = await Deno.readFile(downloadedPath);
         const title = (await getTitle(url)).trim();
-        const base = title
-            ? `${title}.mp3`
-            : `${path.parse(downloadedPath).name}.mp3`;
+        const base = title ? `${title}.mp3` : `${path.parse(downloadedPath).name}.mp3`;
         const filename = await uniqueAudioName(tabId, base);
 
-        await addAudio(tab, bytes, filename);
+        // `addAudio` sanitizes and returns the name actually written to disk;
+        // use that so downstream sync steps never touch an illegal path.
+        const savedFilename = await addAudio(tab, bytes, filename);
 
-        return { filename };
+        return { filename: savedFilename };
     } finally {
         await Deno.remove(tmpDir, { recursive: true }).catch(() => {});
     }
@@ -168,6 +185,7 @@ async function runProcess(
 ): Promise<{ code: number; stdout: string; stderr: string }> {
     const command = new Deno.Command(bin, {
         args,
+        env: await toolEnv(),
         stdout: "piped",
         stderr: "piped",
     });
@@ -187,7 +205,9 @@ async function findFileRecursive(
         const full = path.join(dir, entry.name);
         if (entry.isDirectory) {
             const found = await findFileRecursive(full, ext);
-            if (found) return found;
+            if (found) {
+                return found;
+            }
         } else if (entry.isFile && entry.name.toLowerCase().endsWith(ext)) {
             return full;
         }
@@ -202,8 +222,9 @@ export async function searchSpotify(
     query: string,
     limit = 8,
 ): Promise<AudioSearchResult[]> {
-    const helper = path.join(getSourceDir(), "sync", "worker", "spotify_search.py");
-    const { code, stdout, stderr } = await runProcess("python", [
+    const helper = path.join(await getWorkerScriptDir(), "spotify_search.py");
+    const python = await resolvePython();
+    const { code, stdout, stderr } = await runProcess(python, [
         helper,
         query,
         String(limit),
@@ -248,7 +269,10 @@ export async function downloadSpotifyToTab(
     const tmpDir = await Deno.makeTempDir();
     try {
         const outTemplate = path.join(tmpDir, "{title}.{output-ext}");
-        const { code, stderr } = await runProcess("spotdl", [
+        const spotdl = await resolveSpotdl();
+        const ffmpeg = await resolveFfmpeg();
+        const ffmpegArgs = path.isAbsolute(ffmpeg) ? ["--ffmpeg", ffmpeg] : [];
+        const { code, stderr } = await runProcess(spotdl, [
             "download",
             url,
             "--output",
@@ -260,6 +284,7 @@ export async function downloadSpotifyToTab(
             "--headless",
             "--log-level",
             "ERROR",
+            ...ffmpegArgs,
         ]);
         if (code !== 0) {
             throw new Error(`spotdl failed: ${stderr.trim() || "unknown error"}`);
@@ -273,8 +298,8 @@ export async function downloadSpotifyToTab(
         const bytes = await Deno.readFile(downloaded);
         const base = path.basename(downloaded);
         const filename = await uniqueAudioName(tabId, base);
-        await addAudio(tab, bytes, filename);
-        return { filename };
+        const savedFilename = await addAudio(tab, bytes, filename);
+        return { filename: savedFilename };
     } finally {
         await Deno.remove(tmpDir, { recursive: true }).catch(() => {});
     }

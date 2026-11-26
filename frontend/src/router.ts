@@ -3,8 +3,6 @@ import { createRouter, createWebHistory, RouteRecordRaw } from "vue-router";
 import Layout from "./layouts/Layout.vue";
 import Dashboard from "./pages/Dashboard.vue";
 import Home from "./pages/Home.vue";
-import Register from "./pages/Register.vue";
-import Login from "./pages/Login.vue";
 import TabConfig from "./pages/TabConfig.vue";
 import Settings from "./pages/Settings.vue";
 import TabNew from "./pages/TabNew.vue";
@@ -58,12 +56,12 @@ const routes: RouteRecordRaw[] = [
             {
                 name: "register",
                 path: "/register",
-                component: Register,
+                redirect: "/",
             },
             {
                 name: "login",
                 path: "/login",
-                component: Login,
+                redirect: "/",
             },
         ],
     },
@@ -78,12 +76,11 @@ export const router = createRouter({
 // Demo mode navigation guard
 router.beforeEach((to, from, next) => {
     if (window.isDemo === true) {
-        // Allow access to Settings, Tab pages, and Register (setup) page only
+        // Allow access to Settings and Tab pages only
         const isTabPage = to.path.startsWith("/tab/");
         const isSettingsPage = to.path === "/settings";
-        const isRegisterPage = to.path === "/register";
 
-        if (!isTabPage && !isSettingsPage && !isRegisterPage) {
+        if (!isTabPage && !isSettingsPage) {
             // Redirect to demo tab
             next("/tab/1?audio=youtube-VuKSlOT__9s&track=2");
         } else {

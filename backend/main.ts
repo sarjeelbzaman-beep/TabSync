@@ -39,9 +39,11 @@ import { socketIO } from "./socket.ts";
 import * as cheerio from "cheerio";
 import { getSeparateJob, isModelInstalled, isOrtInstalled, isSeparateBusy, startMute, startSeparate } from "./separate.ts";
 import { importTabFromUrl } from "./songsterr/import-tab.ts";
+import { applyExactSync, autoApplyBestSource, listSourcesForTab } from "./songsterr/reference-sync.ts";
 import { downloadAudioToTab, downloadSpotifyToTab, searchSpotify, searchYoutube } from "./audio-import.ts";
 import { autoSyncAudio } from "./sync/auto-sync.ts";
 import { exportGpWithAudio } from "./export-gp.ts";
+import { getSoundFontPath, listSoundFonts } from "./soundfonts.ts";
 
 let httpServer: ServerType;
 
@@ -214,8 +216,15 @@ export async function main() {
                 throw new Error("A Songsterr tab URL is required");
             }
 
-            const { data, title, artist, filename } = await importTabFromUrl(url);
-            const id = await createTab(data, "gp", title, artist, filename);
+            const { data, title, artist, filename, songsterr } = await importTabFromUrl(url);
+            const id = await createTab(data, "gp", title, artist, filename, songsterr);
+
+            // Songsterr publishes exact per-measure timing for its own videos;
+            // fetch the default recording and lock the tab to it so a fresh
+            // import is immediately playable. Runs in the background.
+            autoApplyBestSource(id).catch((e) => {
+                console.error(`[songsterr] auto exact-sync failed for tab ${id}:`, e);
+            });
 
             return c.json({
                 ok: true,
@@ -236,15 +245,27 @@ export async function main() {
                 throw new Error("A search query is required");
             }
 
-            const [youtube, spotify] = await Promise.all([
-                searchYoutube(query).catch(() => []),
-                searchSpotify(query).catch(() => []),
+            const [youtubeRes, spotifyRes] = await Promise.allSettled([
+                searchYoutube(query),
+                searchSpotify(query),
             ]);
+
+            const errorText = (r: PromiseSettledResult<unknown>): string | null => {
+                if (r.status === "fulfilled") {
+                    return null;
+                }
+                const reason = r.reason;
+                return reason instanceof Error ? reason.message : String(reason);
+            };
 
             return c.json({
                 ok: true,
-                youtube,
-                spotify,
+                youtube: youtubeRes.status === "fulfilled" ? youtubeRes.value : [],
+                spotify: spotifyRes.status === "fulfilled" ? spotifyRes.value : [],
+                errors: {
+                    youtube: errorText(youtubeRes),
+                    spotify: errorText(spotifyRes),
+                },
             });
         } catch (e) {
             return generalError(c, e);
@@ -511,6 +532,41 @@ export async function main() {
                 : "auto";
 
             const result = await autoSyncAudio(id, filename, method);
+            return c.json({
+                ok: true,
+                ...result,
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    // List the audio sources Songsterr has exact timing for (Songsterr-sourced tabs)
+    app.get("/api/tab/:id/songsterr-sources", async (c) => {
+        try {
+            await checkLogin(c);
+            const id = c.req.param("id");
+            const result = await listSourcesForTab(id);
+            return c.json({
+                ok: true,
+                ...result,
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    // Download a Songsterr-referenced video and lock the tab to it exactly
+    app.post("/api/tab/:id/songsterr-sources", async (c) => {
+        try {
+            await checkLogin(c);
+            const id = c.req.param("id");
+            const body = await c.req.json();
+            const videoId = (body as { videoId?: unknown })?.videoId;
+            if (typeof videoId !== "string" || !/^[A-Za-z0-9_-]{6,}$/.test(videoId)) {
+                throw new Error("A valid videoId is required");
+            }
+            const result = await applyExactSync(id, videoId);
             return c.json({
                 ok: true,
                 ...result,
@@ -909,6 +965,40 @@ export async function main() {
             const body = await c.req.json();
             await kv.set(["user_setting", session.user.id], body);
             return c.json({ ok: true });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    // List user-supplied SoundFonts (data/soundfonts/*.sf2|.sf3)
+    app.get("/api/soundfonts", async (c) => {
+        try {
+            await checkLogin(c);
+            return c.json({
+                ok: true,
+                files: await listSoundFonts(),
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    // Serve a user-supplied SoundFont file
+    app.get("/api/soundfonts/:name", async (c) => {
+        try {
+            const name = c.req.param("name");
+            const filePath = await getSoundFontPath(name);
+            if (!filePath) {
+                throw new Error("SoundFont not found");
+            }
+            const stat = await Deno.stat(filePath);
+            const ext = name.split(".").pop()?.toLowerCase();
+            const mime = ext === "sf3" ? "audio/soundfont" : "application/octet-stream";
+            const file = await Deno.open(filePath, { read: true });
+            return c.body(file.readable, 200, {
+                "Content-Type": mime,
+                "Content-Length": String(stat.size),
+            });
         } catch (e) {
             return generalError(c, e);
         }

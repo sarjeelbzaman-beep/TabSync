@@ -1,0 +1,9 @@
+# TabSync auto-sync worker dependencies.
+# Install into the worker virtualenv:
+#   python -m venv sync/worker/.venv
+#   sync/worker/.venv/Scripts/python.exe -m pip install -r sync/worker/requirements.txt
+librosa>=0.10
+numpy>=1.24
+scipy>=1.10
+soundfile>=0.12
+matplotlib>=3.7

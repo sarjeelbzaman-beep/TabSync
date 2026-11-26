@@ -59,6 +59,7 @@ export interface ImportTabResult {
     artist: string;
     filename: string;
     warnings: ConversionWarning[];
+    songsterr: { songId: number; revisionId: number; url: string };
 }
 
 export function isSongsterrUrl(url: unknown): url is string {
@@ -246,5 +247,10 @@ export async function importTabFromUrl(url: string): Promise<ImportTabResult> {
         artist: stateMeta.artist,
         filename,
         warnings,
+        songsterr: {
+            songId: stateMeta.songId,
+            revisionId: stateMeta.revisionId,
+            url,
+        },
     };
 }

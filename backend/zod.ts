@@ -12,6 +12,13 @@ const artist = z.string().min(0);
 const isPublic = z.boolean();
 const isFav = z.boolean();
 
+export const SongsterrRefSchema = z.object({
+    songId: z.number(),
+    revisionId: z.number(),
+    url: z.string().optional(),
+});
+export type SongsterrRef = z.infer<typeof SongsterrRefSchema>;
+
 export const TabInfoSchema = z.object({
     id: z.string().default("-1"),
     title: title.default("Unknown"),
@@ -24,6 +31,15 @@ export const TabInfoSchema = z.object({
     // When the tab was last opened (ISO date). Not required so existing
     // config.json files parse fine.
     lastAccessAt: z.iso.datetime().optional(),
+    // Detected tuning name (e.g. "Standard", "Drop C", "Drop C#"). Optional so
+    // older config.json files parse; the backend backfills it on first listing.
+    tuning: z.string().optional(),
+    // Source Songsterr song/revision, when the tab was imported from Songsterr.
+    // Enables exact (Songsterr reference) syncing. Optional for older configs.
+    songsterr: SongsterrRefSchema.optional(),
+    // True while an import-time exact sync (Songsterr audio download) is in
+    // flight, so the UI can wait for it instead of guessing.
+    songsterrSyncPending: z.boolean().optional(),
 });
 export type TabInfo = z.infer<typeof TabInfoSchema>;
 

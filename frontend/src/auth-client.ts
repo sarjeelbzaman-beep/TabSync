@@ -6,6 +6,6 @@ export const authClient = createAuthClient({
 });
 
 export async function isLoggedIn() {
-    const session = await authClient.getSession();
-    return session.data !== null;
+    // login disabled: there is always an implicit local user
+    return true;
 }

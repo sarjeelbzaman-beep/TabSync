@@ -14,7 +14,7 @@ import {
 } from "../app.js";
 import { defineComponent } from "vue";
 import { BDropdown, BDropdownDivider, BDropdownItem } from "bootstrap-vue-next";
-import { notify } from "@kyvg/vue3-notification";
+import { notify } from "../notify.js";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { isLoggedIn } from "../auth-client.js";
 import { getKeySignature } from "../util.ts";
@@ -27,6 +27,10 @@ const { ScrollMode, StaveProfile } = alphaTab;
 const speedActionBuffer = new ActionBuffer(1000);
 const syncOffsetYoutubeActionBuffer = new ActionBuffer(200);
 const syncOffsetAudioActionBuffer = new ActionBuffer(200);
+
+// Guitar-tone SoundFonts already appended to the synth this session (avoid
+// loading the same (possibly large) file more than once).
+const loadedGuitarSoundFonts = new Set();
 
 export default defineComponent({
     /**
@@ -490,6 +494,44 @@ export default defineComponent({
             trackID = await this.initContainer(tempToken, trackID);
 
             this.setConfig("trackID", trackID);
+
+            // A fresh Songsterr import downloads + syncs its audio in the
+            // background; wait for it and switch to it automatically.
+            if (data.tab?.songsterrSyncPending) {
+                this.pollForSongsterrAudio();
+            }
+        },
+
+        async pollForSongsterrAudio() {
+            for (let attempt = 0; attempt < 45; attempt++) {
+                await new Promise((resolve) => setTimeout(resolve, 4000));
+                try {
+                    const res = await fetch(baseURL + `/api/tab/${this.tabID}`, {
+                        credentials: "include",
+                    });
+                    if (!res.ok) {
+                        continue;
+                    }
+                    const data = await res.json();
+                    if (data.tab?.songsterrSyncPending) {
+                        continue;
+                    }
+                    this.audioList = data.audioList || [];
+                    this.youtubeList = data.youtubeList || [];
+                    if (this.audioList.length) {
+                        notify({
+                            text: "Songsterr audio downloaded and synced exactly.",
+                            type: "success",
+                        });
+                        if (this.api && this.ready) {
+                            this.audioFile(this.audioList[this.audioList.length - 1].filename);
+                        }
+                    }
+                    return;
+                } catch {
+                    // Transient errors while the download runs; keep waiting.
+                }
+            }
         },
 
         countIn() {
@@ -841,6 +883,20 @@ export default defineComponent({
                 // Exposing api to window for debugging
                 window.api = this.api;
 
+                // Apply the optional metal-guitar SoundFont / program remap as
+                // soon as the score is loaded (before the synth builds its MIDI).
+                this.api.scoreLoaded.on((score) => {
+                    this.applyGuitarTone(score);
+                });
+
+                // Surface soundfont load failures (e.g. a bad/missing .sf2).
+                this.api.soundFontLoadFailed?.on?.((e) => {
+                    notify({
+                        text: "Failed to load soundfont: " + (e?.message ?? e),
+                        type: "error",
+                    });
+                });
+
                 // Custom selection handles + "click keeps the selection" behavior
                 this.selectionController = setupSelection(this.$refs.bassTabContainer, this.api);
 
@@ -1040,6 +1096,38 @@ export default defineComponent({
             countIn.cancel();
             this.isCountingIn = false;
             this.seekDownBeat = null;
+        },
+
+        /**
+         * Optionally load a user-supplied guitar SoundFont and re-point
+         * distorted/overdriven guitar tracks at the chosen program, so a
+         * realistic metal-guitar patch is used without changing the built-in
+         * soundfont for other instruments.
+         */
+        applyGuitarTone(score) {
+            const soundFont = (this.setting.guitarSoundFont || "").trim();
+            if (!soundFont) {
+                return;
+            }
+
+            // Append the extra soundfont once per session. alphaTab resolves the
+            // most recently loaded preset first, so its guitars win.
+            const url = baseURL + "/api/soundfonts/" + encodeURIComponent(soundFont);
+            if (!loadedGuitarSoundFonts.has(url)) {
+                loadedGuitarSoundFonts.add(url);
+                this.api.loadSoundFont(url, true);
+            }
+
+            // 29 = Overdriven Guitar, 30 = Distortion Guitar (0-based GM).
+            // Only these are remapped so clean/other guitar tones are preserved.
+            const program = this.setting.guitarProgram ?? 30;
+            const tracks = score?.tracks ?? [];
+            for (const track of tracks) {
+                const current = track.playbackInfo?.program;
+                if (current === 29 || current === 30) {
+                    track.playbackInfo.program = program;
+                }
+            }
         },
 
         simpleSync(offset) {

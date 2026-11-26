@@ -22,8 +22,19 @@ export const appVersion: string = version;
 export const host = Deno.env.get("MYTABS_HOST");
 export const port = Deno.env.get("MYTABS_PORT") ? parseInt(Deno.env.get("MYTABS_PORT")!) : 47777;
 
+/**
+ * Where user data (tabs, audio, config.db, worker scripts) lives.
+ *
+ * - `DATA_DIR` always wins.
+ * - Compiled executables keep data next to the .exe, so the app stays portable
+ *   and picks up an existing `data/` folder created by the source version.
+ * - Running from source keeps the historical `./data`.
+ */
 export async function getDataDir() {
-    let dataDir = Deno.env.get("DATA_DIR") || "./data";
+    let dataDir = Deno.env.get("DATA_DIR");
+    if (!dataDir) {
+        dataDir = Deno.build.standalone ? path.join(path.dirname(Deno.execPath()), "data") : "./data";
+    }
     await fs.ensureDir(dataDir);
     return dataDir;
 }
@@ -78,7 +89,149 @@ export function escapeString(str: string) {
 export function start(path: string) {
     if (Deno.build.os === "windows") {
         const escapedPath = escapeString(path);
-        childProcess.exec(`start "" ${escapedPath}`);
+        childProcess.exec(`start "" ${escapedPath}`, { windowsHide: true });
+    }
+}
+
+/** Python helpers that live in `sync/worker` and are embedded in compiled builds. */
+const WORKER_SCRIPT_FILES = [
+    "analyze.py",
+    "spotify_search.py",
+    "validate.py",
+    "requirements.txt",
+];
+
+let workerScriptDirPromise: Promise<string> | undefined;
+
+/**
+ * Directory containing the Python worker scripts.
+ *
+ * Compiled executables embed these files, but Python (a child process) cannot
+ * open files inside the executable's virtual filesystem. So on first use they
+ * are extracted to `data/worker/` and executed from there.
+ */
+export function getWorkerScriptDir(): Promise<string> {
+    workerScriptDirPromise ??= resolveWorkerScriptDir();
+    return workerScriptDirPromise;
+}
+
+async function resolveWorkerScriptDir(): Promise<string> {
+    const sourceDir = path.join(getSourceDir(), "sync", "worker");
+    if (!Deno.build.standalone) {
+        return sourceDir;
+    }
+
+    const targetDir = path.join(dataDir, "worker");
+    await fs.ensureDir(targetDir);
+    for (const name of WORKER_SCRIPT_FILES) {
+        let embedded: Uint8Array;
+        try {
+            embedded = await Deno.readFile(path.join(sourceDir, name));
+        } catch {
+            continue; // not bundled in this build
+        }
+        const target = path.join(targetDir, name);
+        try {
+            const current = await Deno.readFile(target);
+            if (current.length === embedded.length && current.every((byte, i) => byte === embedded[i])) {
+                continue; // already up to date
+            }
+        } catch {
+            // missing: write it below
+        }
+        await Deno.writeFile(target, embedded);
+    }
+    return targetDir;
+}
+
+/**
+ * Report a fatal startup error. Compiled builds have no console window, so the
+ * message is written to a log file and (on Windows) shown in a dialog.
+ */
+export function showFatalError(error: unknown) {
+    const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+    const logPath = path.join(dataDir, "tab-sync-error.log");
+    try {
+        Deno.writeTextFileSync(logPath, `[${new Date().toISOString()}]\n${message}\n\n`, { append: true });
+    } catch { /* best effort */ }
+
+    if (Deno.build.os !== "windows") {
+        return;
+    }
+    try {
+        const messagePath = path.join(dataDir, "tab-sync-error.txt");
+        Deno.writeTextFileSync(messagePath, `${message}\n\nLog: ${logPath}`);
+        const quoted = messagePath.replace(/'/g, "''");
+        const script = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show((Get-Content -Raw -LiteralPath '${quoted}'), 'TabSync failed to start') | Out-Null`;
+        childProcess.execFileSync(
+            "powershell.exe",
+            ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
+            { windowsHide: true, timeout: 60000 },
+        );
+    } catch { /* best effort */ }
+}
+
+const TRAY_SCRIPT = `param([int]$ParentPid, [string]$Url, [string]$ExePath)
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$icon = [System.Drawing.Icon]::ExtractAssociatedIcon($ExePath)
+$notify = New-Object System.Windows.Forms.NotifyIcon
+if ($icon) { $notify.Icon = $icon }
+$notify.Text = 'TabSync'
+$notify.Visible = $true
+$menu = New-Object System.Windows.Forms.ContextMenuStrip
+$openItem = $menu.Items.Add('Open TabSync')
+$openItem.add_Click({ Start-Process $Url })
+$quitItem = $menu.Items.Add('Quit TabSync')
+$quitItem.add_Click({
+    Stop-Process -Id $ParentPid -Force -ErrorAction SilentlyContinue
+    [Environment]::Exit(0)
+})
+$notify.ContextMenuStrip = $menu
+$notify.add_MouseDoubleClick({ Start-Process $Url })
+$timer = New-Object System.Windows.Forms.Timer
+$timer.Interval = 2000
+$timer.add_Tick({
+    if (-not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) {
+        [Environment]::Exit(0)
+    }
+})
+$timer.Start()
+[System.Windows.Forms.Application]::Run()
+`;
+
+/**
+ * Show a system-tray icon for compiled builds, so the windowless server can be
+ * reopened or quit. Double-click opens the app; right-click offers Quit.
+ */
+export function startTrayIcon(url: string) {
+    if (Deno.build.os !== "windows" || !Deno.build.standalone) {
+        return;
+    }
+    try {
+        const scriptPath = path.join(Deno.env.get("TEMP") ?? dataDir, `tabsync-tray-${Deno.pid}.ps1`);
+        Deno.writeTextFileSync(scriptPath, TRAY_SCRIPT);
+        const child = childProcess.spawn(
+            "powershell.exe",
+            [
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                scriptPath,
+                "-ParentPid",
+                String(Deno.pid),
+                "-Url",
+                url,
+                "-ExePath",
+                Deno.execPath(),
+            ],
+            { detached: true, stdio: "ignore", windowsHide: true },
+        );
+        child.unref();
+    } catch (error) {
+        console.error("Failed to start tray icon:", error);
     }
 }
 

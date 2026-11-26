@@ -24,6 +24,18 @@ export interface TimelineOnset {
     channel: number;
 }
 
+/**
+ * A master bar as it is actually *played*, with repeats/jumps unfolded. The
+ * same notated bar can appear several times (once per repeat pass); `occurrence`
+ * is the 0-based pass index, matching alphaTab's `FlatSyncPoint.barOccurence`.
+ */
+export interface TimelinePerformedBar {
+    barIndex: number;
+    occurrence: number;
+    startMs: number;
+    endMs: number;
+}
+
 export interface TimelineJSON {
     title: string;
     artist: string;
@@ -32,6 +44,8 @@ export interface TimelineJSON {
     hasRepeats: boolean;
     tracks: TimelineTrack[];
     bars: TimelineBar[];
+    /** Bars in performed (repeat-unfolded) order. */
+    performedBars: TimelinePerformedBar[];
     drumOnsets: TimelineOnset[];
     noteOnsets: TimelineOnset[];
 }
@@ -170,6 +184,35 @@ export function extractTimeline(bytes: Uint8Array): TimelineJSON {
         };
     });
 
+    // Performed (repeat-unfolded) bar order. `MidiFileGenerator.tickLookup`
+    // lists every play-through of every master bar in performance order, which
+    // lets us assign the correct `occurrence` to sync points.
+    const performedBars: TimelinePerformedBar[] = [];
+    const occurrenceCount = new Map<number, number>();
+    const tickLookupBars = generator.tickLookup?.masterBars ?? [];
+    for (const lookup of tickLookupBars) {
+        const barIndex = lookup.masterBar.index;
+        const occurrence = occurrenceCount.get(barIndex) ?? 0;
+        occurrenceCount.set(barIndex, occurrence + 1);
+        performedBars.push({
+            barIndex,
+            occurrence,
+            startMs: tickToMs(lookup.start),
+            endMs: tickToMs(lookup.end),
+        });
+    }
+    // Fall back to the notated order if the tick lookup was unavailable.
+    if (performedBars.length === 0) {
+        for (const bar of bars) {
+            performedBars.push({
+                barIndex: bar.index,
+                occurrence: 0,
+                startMs: bar.startMs,
+                endMs: bar.endMs,
+            });
+        }
+    }
+
     const drumOnsets: TimelineOnset[] = [];
     const noteOnsets: TimelineOnset[] = [];
     for (const ev of handler.noteEvents) {
@@ -197,7 +240,96 @@ export function extractTimeline(bytes: Uint8Array): TimelineJSON {
         ),
         tracks,
         bars,
+        performedBars,
         drumOnsets,
         noteOnsets,
     };
+}
+
+const TUNING_NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+
+function tuningNoteName(midi: number): string {
+    return TUNING_NOTE_NAMES[((midi % 12) + 12) % 12];
+}
+
+/**
+ * Turn a set of string tunings (MIDI note numbers, any order) into a friendly
+ * name such as "Standard", "Drop C", "Drop C#", "B Standard", "DADGAD".
+ *
+ * Heuristic: the interval between the two lowest strings is a perfect fifth
+ * (7 semitones) for "drop" tunings and a perfect fourth (5) for standard-style
+ * tunings. This generalises across string counts and keys.
+ */
+export function detectTuningName(tunings: number[]): string {
+    if (!tunings || tunings.length < 3) {
+        return "";
+    }
+
+    const asc = [...tunings].sort((a, b) => a - b);
+    const gaps = asc.slice(1).map((v, i) => v - asc[i]);
+    const pattern = asc.map(tuningNoteName).join(" ");
+
+    const named: Record<string, string> = {
+        "D A D G A D": "DADGAD",
+        "D A D F# A D": "Open D",
+        "E B E G# B E": "Open E",
+        "D G D G B D": "Open G",
+        "C G C G C E": "Open C",
+    };
+    if (named[pattern]) {
+        return named[pattern];
+    }
+
+    const low = tuningNoteName(asc[0]);
+    if (gaps[0] === 7) {
+        return `Drop ${low}`;
+    }
+    if (gaps[0] === 5) {
+        return low === "E" ? "Standard" : `${low} Standard`;
+    }
+    return `Custom (${pattern})`;
+}
+
+/**
+ * Read a tab file and return the likely guitar/bass tuning name (or "" when it
+ * cannot be determined). Prefers the first guitar track, then bass, then any
+ * other stringed track.
+ */
+export function extractTuning(bytes: Uint8Array): string {
+    try {
+        const settings = new alphaTab.Settings();
+        const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(bytes, settings);
+        score.finish(settings);
+
+        let guitar: string | null = null;
+        let other: string | null = null;
+
+        for (const track of score.tracks) {
+            const staff = track.staves?.[0];
+            if (!staff) {
+                continue;
+            }
+            // deno-lint-ignore no-explicit-any
+            const tunings = ((staff as any).stringTuning?.tunings ?? []) as number[];
+            if (tunings.length < 3) {
+                continue;
+            }
+            const name = detectTuningName(tunings);
+            if (!name) {
+                continue;
+            }
+
+            const program = track.playbackInfo?.program ?? 0;
+            if (program >= 24 && program <= 31) {
+                guitar = guitar ?? name;
+            } else {
+                other = other ?? name;
+            }
+        }
+
+        return guitar ?? other ?? "";
+    } catch (e) {
+        console.warn("extractTuning failed:", e);
+        return "";
+    }
 }

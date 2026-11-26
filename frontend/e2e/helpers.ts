@@ -12,14 +12,14 @@ export const ADMIN_EMAIL = "e2e@its-mytabs.test";
 export const ADMIN_PASSWORD = "e2e-admin-password";
 
 /**
- * Log in as the e2e admin account through the real login UI.
+ * Navigate to the home page and wait for it to finish loading.
+ *
+ * The app has no login flow any more (a single implicit local user), so this
+ * just loads `/` and waits for the library to render. The `/login` route
+ * redirects to `/`.
  */
 export async function login(page: Page): Promise<void> {
-    await page.goto("/login");
-    await page.fill("#floatingInput", ADMIN_EMAIL);
-    await page.fill("#floatingPassword", ADMIN_PASSWORD);
-    await page.click('button[type="submit"]');
-    await page.waitForURL("/");
+    await page.goto("/");
     // Wait for the home page fetches to finish so a later goto() does not
     // abort them (aborted fetches surface as console errors on webkit/firefox).
     await page.waitForSelector(".home-col-tablist");

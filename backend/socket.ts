@@ -1,7 +1,6 @@
 import { Server, ServerOptions, Socket } from "socket.io";
 import { ServerType } from "@hono/node-server";
 import { devOriginList, isDev } from "./util.ts";
-import { auth } from "./auth.ts";
 
 export function socketIO(httpServer: ServerType) {
     const config: Partial<ServerOptions> = {};
@@ -20,80 +19,54 @@ export function socketIO(httpServer: ServerType) {
     const tabPlayerList: Record<string, Socket> = {};
     const controllerList: Record<string, Socket> = {};
 
-    io.on("connection", async (socket) => {
+    io.on("connection", (socket) => {
         const clientType = socket.handshake.query.clientType;
-        let session;
 
-        // Get Auth Session
+        // Login is disabled in this build: every connection is treated as the
+        // single implicit local user, so no session lookup is required.
         if (clientType === "tabPlayer") {
-            const context = {
-                headers: new Headers(),
-            };
-            context.headers.set("cookie", socket.request.headers.cookie || "");
-            session = await auth.api.getSession(context);
+            tabPlayerList[socket.id] = socket;
         } else if (clientType === "controller") {
-            try {
-                const email = socket.handshake.query.email as string;
-                const password = socket.handshake.query.password as string;
-                session = await auth.api.signInEmail({
-                    body: {
-                        email: email,
-                        password: password,
-                    },
-                });
-            } catch (e) {
-                // Sign in failed, could be wrong email format
-            }
+            controllerList[socket.id] = socket;
+            console.log("Controller connected. Total:", Object.keys(controllerList).length);
         }
 
-        if (session) {
+        // Play
+        socket.on("play", () => {
+            for (const id in tabPlayerList) {
+                tabPlayerList[id].emit("play");
+            }
+        });
+
+        // Pause
+        socket.on("pause", () => {
+            for (const id in tabPlayerList) {
+                tabPlayerList[id].emit("pause");
+            }
+        });
+
+        // Seek
+        socket.on("seek", (position: number) => {
+            for (const id in tabPlayerList) {
+                tabPlayerList[id].emit("seek", position);
+            }
+        });
+
+        // Set to No Audio
+        socket.on("no-audio", () => {
+            for (const id in tabPlayerList) {
+                tabPlayerList[id].emit("no-audio");
+            }
+        });
+
+        socket.on("disconnect", (reason) => {
             if (clientType === "tabPlayer") {
-                tabPlayerList[socket.id] = socket;
+                delete tabPlayerList[socket.id];
             } else if (clientType === "controller") {
-                controllerList[socket.id] = socket;
-                console.log("Controller connected. Total:", Object.keys(controllerList).length);
+                delete controllerList[socket.id];
+                console.log("Controller disconnected. Total:", Object.keys(controllerList).length);
             }
-
-            // Play
-            socket.on("play", () => {
-                for (const id in tabPlayerList) {
-                    tabPlayerList[id].emit("play");
-                }
-            });
-
-            // Pause
-            socket.on("pause", () => {
-                for (const id in tabPlayerList) {
-                    tabPlayerList[id].emit("pause");
-                }
-            });
-
-            // Seek
-            socket.on("seek", (position: number) => {
-                for (const id in tabPlayerList) {
-                    tabPlayerList[id].emit("seek", position);
-                }
-            });
-
-            // Set to No Audio
-            socket.on("no-audio", () => {
-                for (const id in tabPlayerList) {
-                    tabPlayerList[id].emit("no-audio");
-                }
-            });
-
-            socket.on("disconnect", (reason) => {
-                if (clientType === "tabPlayer") {
-                    delete tabPlayerList[socket.id];
-                } else if (clientType === "controller") {
-                    delete controllerList[socket.id];
-                    console.log("Controller disconnected. Total:", Object.keys(controllerList).length);
-                }
-            });
-        } else {
-            // Disconnect the socket if not authenticated
-            socket.disconnect();
-        }
+        });
     });
 
     return io;

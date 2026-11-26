@@ -1,6 +1,6 @@
 import { io } from "socket.io-client";
 import { midiProgramCodeList } from "../../backend/common.ts";
-import { notify } from "@kyvg/vue3-notification";
+import { notify } from "./notify.js";
 import { SettingSchema } from "./zod.ts";
 
 export function connectSocketIO() {

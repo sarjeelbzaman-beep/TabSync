@@ -5,6 +5,7 @@ node_modules
 /dist/
 /private/
 /*.exe
+/build-exe.log
 .env
 test-results/
 playwright-report/
@@ -13,3 +14,4 @@ playwright-report/
 .venv/
 __pycache__/
 *.pyc
+frontend/vite.config.ts.timestamp-*

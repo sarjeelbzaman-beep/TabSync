@@ -2,7 +2,7 @@
 import { defineComponent } from "vue";
 import Vue3Dropzone from "@jaxtheprime/vue3-dropzone";
 import "@jaxtheprime/vue3-dropzone/dist/style.css";
-import { notify } from "@kyvg/vue3-notification";
+import { notify } from "../notify.js";
 import { baseURL } from "../app.js";
 import { supportedFormatCommaString } from "../../../backend/common.js";
 

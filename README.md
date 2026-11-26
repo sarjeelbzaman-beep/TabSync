@@ -25,6 +25,7 @@ Tabs from Songsterr don't line up with the audio: the tab's BPM is rounded, so t
   - **Advanced Sync** — tempo-scale correction + bounded per-bar drift correction (for tabs whose BPM is rounded/off).
   - Each result is **self-scored** against the audio's drum onsets and reported as a confidence (`good`/`fair`/`poor`).
 - **Guitar Pro export** — download a single `.gp` with the audio embedded as a backing track and the sync points baked in; opens in Guitar Pro 8.
+- **Realistic guitar tone** — drop an `.sf2`/`.sf3` SoundFont into `data/soundfonts/` (git-ignored) and pick it in *Settings → Guitar Tone*. Distorted/overdriven guitar tracks are re-pointed at its preset while every other instrument keeps the built-in Sonivox font.
 - **Practice mode** — slow the audio + tab down together, loop a highlighted section with a count-in on each loop, and a **progressive speed builder** (e.g. start 50%, +5% every loop, up to a max).
 - **Validation harness** — a per-bar residual report + waveform overlay image to see exactly how well a sync locks.
 
@@ -48,7 +49,7 @@ Everything below is louislam's original work, kept intact:
 | Songsterr import | Deno only (outbound access to songsterr.com + its CDN) |
 | YouTube audio | **`yt-dlp`** + **`ffmpeg`** |
 | Spotify audio | **`spotdl`** (`pip install spotdl`) + `python` on PATH |
-| Auto-sync engine | **Python 3.10+** with the worker's deps — `librosa`, `numpy`, `scipy`, `soundfile`, `matplotlib` (see `sync/worker/`) |
+| Auto-sync engine | **Python 3.10+** with the worker's deps — run `deno task setup-sync` to create `sync/worker/.venv` and install `librosa`, `numpy`, `scipy`, `soundfile`, `matplotlib` |
 | Stem separation (optional) | Demucs ONNX model (downloaded on demand) |
 
 ## Quick start (Windows)
@@ -66,11 +67,44 @@ start.bat
 # install deps + build the frontend
 deno task setup
 
+# set up the auto-sync worker's Python venv (one time)
+deno task setup-sync
+
 # run
 deno task start
 ```
 
 Then open http://localhost:47777.
+
+> **No login / register:** this build has login disabled. There is a single
+> implicit local user, so the app opens straight to your tabs — no account
+> needed. The `/login` and `/register` routes simply redirect home.
+>
+> **Tool auto-detection:** `yt-dlp`, `ffmpeg`, `python`, and `spotdl` are located
+> automatically even when they are not on `PATH` (per-user Python `Scripts`,
+> winget links, scoop shims, bundled ffmpeg, …). Override any of them with the
+> `YTDLP_PATH`, `FFMPEG_PATH`, `PYTHON_PATH`, or `SPOTDL_PATH` environment
+> variables.
+
+### Desktop app (`TabSync.exe`)
+
+Prefer a single double-clickable app? Build the Windows executable:
+
+```bash
+deno task build-binary
+```
+
+This builds the frontend and compiles everything into **`TabSync.exe`** — one
+file, no Deno install required. Double-click it: it starts the server, opens
+your browser, and keeps `data/` next to the executable. Launching it again while
+it is already running just re-opens the app instead of starting a second server.
+
+- Data lives in `data/` beside the `.exe` (override with `DATA_DIR`).
+- The console window is hidden; a tray icon lets you reopen the app or quit it
+  (right-click → *Quit TabSync*).
+- Startup errors are written to `data/tab-sync-error.log` and shown in a dialog.
+- Build with `TABSYSYNC_CONSOLE=1` set to keep the console for debugging.
+- `start.bat` still works for running from source.
 
 ## How to use (the loop)
 
@@ -98,13 +132,17 @@ data/
 
 `sync/worker/analyze.py` (Python + librosa) aligns a tab's timeline to the audio:
 
-1. **Simple** — assume the tab tempo is correct (scale = 1.0); find the single offset that puts the most of the tab's **drum hits onto the audio's onset peaks** (computed as an FFT correlation profile, so it optimises that objective directly).
-2. **Advanced** — search the tempo scale near 1.0 and add a bounded, cumulative per-bar drift correction (so it can follow tempo rounding without jumping a beat).
-3. **Confidence** — each result is scored (hit-rate z-score vs. a random-offset baseline) and returned as `good`/`fair`/`poor`.
+1. **Simple** — assume the tab tempo is correct (scale = 1.0); find the single offset that puts the most of the tab's **drum hits onto the audio's onset peaks**. The offset is found by FFT cross-correlation of the peak mask against the tab's onset train (directly optimising the hit rate), then refined to 1 ms.
+2. **Advanced** — search the tempo scale near 1.0 and add a bounded, *smoothed* per-bar drift correction (anchors are estimated independently and median-filtered, so it follows tempo rounding without a cumulative runaway).
+3. **Choosing** — auto mode picks between the two with a **held-out hit-rate test**: both models are fitted on 3/4 of the onsets and scored on the remaining 1/4, so advanced's extra parameters only win if they generalise to unseen onsets. (A higher raw correlation alone is not trusted.)
+4. **Confidence** — each result is scored (hit-rate z-score vs. a random-offset baseline) and returned as `good`/`fair`/`poor`.
 
 Design notes:
+- Drums are preferred as the reference (de-duplicated so chords/grace notes don't over-weight a beat); note onsets and finally bar starts are the fallbacks.
+- Without an isolated drums stem, percussive content is emphasised before onset detection.
 - librosa's BPM estimate is *not* trusted for the scale (it octave-errors); the search is anchored at 1.0.
-- Drift correction is bounded to ±½ beat per window.
+- Per-bar drift is bounded to ±½ beat (and ≤ 600 ms) per window.
+- The engine returns diagnostics (`heldOutHitRate`, `driftRangeMs`, `detectedPeaks`, …) so a sync can be audited.
 
 ## Project layout
 

@@ -122,3 +122,33 @@ a {
 .my-container {
     max-width: 1024px;
 }
+
+// Notifications (see layouts/Layout.vue for the custom body with a close button)
+.vue-notification {
+    position: relative;
+    padding-right: 30px;
+
+    .vn-close {
+        position: absolute;
+        top: 3px;
+        right: 5px;
+        width: 20px;
+        height: 20px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        background: transparent;
+        border: none;
+        color: rgba(255, 255, 255, 0.85);
+        font-size: 15px;
+        line-height: 1;
+        border-radius: 4px;
+        cursor: pointer;
+
+        &:hover {
+            background: rgba(0, 0, 0, 0.22);
+            color: #fff;
+        }
+    }
+}

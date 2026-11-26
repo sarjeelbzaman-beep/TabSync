@@ -24,14 +24,35 @@ export default defineComponent({
                 scale: 1,
                 toolbarAutoHide: false,
                 preferredInstrument: "none",
+                guitarSoundFont: "",
+                guitarProgram: 30,
+                groupByTuning: false,
             },
+            soundFonts: [],
             isProcessing: false,
         };
     },
     mounted() {
         this.setting = getSetting();
+        this.loadSoundFonts();
     },
     methods: {
+        /**
+         * List the user-supplied SoundFonts available in data/soundfonts/.
+         */
+        async loadSoundFonts() {
+            try {
+                const res = await fetch(baseURL + "/api/soundfonts", {
+                    credentials: "include",
+                });
+                await checkFetch(res);
+                const data = await res.json();
+                this.soundFonts = data.files || [];
+            } catch (e) {
+                // Non-fatal: the built-in soundfont is always available.
+                console.warn("Failed to list soundfonts:", e);
+            }
+        },
         /**
          * Load the setting from the server
          */
@@ -156,6 +177,33 @@ export default defineComponent({
             </select>
         </div>
 
+        <!-- Guitar Tone (SoundFont) -->
+        <div class="mb-3">
+            <label for="guitarSoundFont" class="form-label">Guitar Tone (SoundFont)</label>
+            <select id="guitarSoundFont" class="form-select" v-model="setting.guitarSoundFont">
+                <option value="">Built-in (default)</option>
+                <option v-for="f in soundFonts" :key="f.name" :value="f.name">{{ f.name }}</option>
+            </select>
+            <div class="form-text">
+                Extra SoundFonts go in <code>data/soundfonts/</code> (drop-in, git-ignored) as <code>.sf2</code>/<code>.sf3</code>.
+                The file is layered on top of the built-in soundfont, and distorted/overdriven guitar tracks are
+                re-pointed at the program below, so only the guitars change.
+            </div>
+        </div>
+
+        <div class="mb-3" v-if="setting.guitarSoundFont">
+            <label for="guitarProgram" class="form-label">Metal guitar MIDI program</label>
+            <select id="guitarProgram" class="form-select" v-model.number="setting.guitarProgram">
+                <option :value="29">29 - Overdriven Guitar</option>
+                <option :value="30">30 - Distortion Guitar</option>
+                <option :value="31">31 - Guitar Harmonics</option>
+                <option :value="27">27 - Electric Guitar (clean)</option>
+            </select>
+            <div class="form-text">
+                Which preset in the chosen SoundFont to use for distorted/overdriven guitar tracks.
+            </div>
+        </div>
+
         <!-- Tab/Score Display Scale -->
         <div class="mb-3">
             <label for="scale" class="form-label">Tab/Score Display Scale</label>
@@ -246,6 +294,19 @@ export default defineComponent({
                 <option :value="false">No</option>
                 <option :value="true">Yes</option>
             </select>
+        </div>
+
+        <!-- Group by tuning -->
+        <div class="mb-3">
+            <label for="groupByTuning" class="form-label">Group tabs by Tuning</label>
+            <select id="groupByTuning" class="form-select" v-model="setting.groupByTuning">
+                <option :value="false">No</option>
+                <option :value="true">Yes</option>
+            </select>
+            <div class="form-text">
+                Tuning is detected from the tab file when it is imported (e.g. Standard, Drop C, Drop B, Drop C#).
+                With both options on, your library is grouped by artist and then by tuning.
+            </div>
         </div>
 
         <h2 class="mt-5 mb-4">Others</h2>

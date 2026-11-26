@@ -1,10 +1,11 @@
 import { checkAudioFormat, checkFilename, flacToOgg, tabDir } from "./util.ts";
 import * as fs from "@std/fs";
 import * as path from "@std/path";
-import { AudioData, AudioDataSchema, ConfigJSON, ConfigJSONSchema, SyncRequest, TabInfo, TabInfoSchema, UpdateTabFav, UpdateTabInfo, Youtube, YoutubeSchema } from "./zod.ts";
+import { AudioData, AudioDataSchema, ConfigJSON, ConfigJSONSchema, SongsterrRef, SyncRequest, TabInfo, TabInfoSchema, UpdateTabFav, UpdateTabInfo, Youtube, YoutubeSchema } from "./zod.ts";
 import { kv } from "./db.ts";
 import sanitize from "sanitize-filename";
 import { supportedAudioFormatList, supportedFormatList } from "./common.ts";
+import { extractTuning } from "./songsterr/timeline.ts";
 
 const updateQueues = new Map<string, Promise<ConfigJSON>>();
 
@@ -128,6 +129,11 @@ export async function getAllTabs(): Promise<TabInfo[]> {
         const tab = await getOrCreateTab(id);
 
         if (tab) {
+            // Backfill the tuning for tabs imported before this was tracked.
+            if (tab.tuning === undefined) {
+                tab.tuning = await computeTuning(tab);
+                await writeTabInfo(tab);
+            }
             tabs.push(tab);
         }
     }
@@ -138,7 +144,20 @@ export async function getAllTabs(): Promise<TabInfo[]> {
     return tabs;
 }
 
-export async function createTab(tabFileData: Uint8Array, ext: string, title: string, artist: string, originalFilename: string) {
+/**
+ * Read a tab's file and detect its tuning name. Returns "" on failure.
+ */
+async function computeTuning(tab: TabInfo): Promise<string> {
+    try {
+        const bytes = await Deno.readFile(getTabFilePath(tab));
+        return extractTuning(bytes);
+    } catch (e) {
+        console.warn(`Failed to detect tuning for tab ${tab.id}:`, e);
+        return "";
+    }
+}
+
+export async function createTab(tabFileData: Uint8Array, ext: string, title: string, artist: string, originalFilename: string, songsterr?: SongsterrRef) {
     const id = await getNextTabID();
     const dir = path.join(tabDir, id.toString());
 
@@ -158,6 +177,8 @@ export async function createTab(tabFileData: Uint8Array, ext: string, title: str
         createdAt: new Date().toISOString(),
         public: false,
         fav: false,
+        tuning: extractTuning(tabFileData),
+        songsterr,
     });
 
     const info: ConfigJSON = {
@@ -214,6 +235,13 @@ export async function getOrCreateTab(id: string): Promise<TabInfo | null> {
     }
 
     // Create a new config.json
+    let tuning = "";
+    try {
+        tuning = extractTuning(await Deno.readFile(path.join(dirPath, tabFile)));
+    } catch {
+        // Ignore - tuning stays empty
+    }
+
     const tab: TabInfo = TabInfoSchema.parse({
         id,
         title: id,
@@ -223,6 +251,7 @@ export async function getOrCreateTab(id: string): Promise<TabInfo | null> {
         createdAt: new Date().toISOString(),
         public: false,
         fav: false,
+        tuning,
     });
 
     const newConfig: ConfigJSON = {
@@ -274,6 +303,7 @@ export async function replaceTab(tab: TabInfo, tabFileData: Uint8Array, ext: str
     // Update tab info
     tab.filename = filename;
     tab.originalFilename = originalFilename;
+    tab.tuning = extractTuning(tabFileData);
     await writeTabInfo(tab);
 }
 
@@ -366,12 +396,19 @@ export async function deleteTab(id: string) {
     await Deno.rename(oldPath, newPath);
 }
 
-export async function addAudio(tab: TabInfo, audioFileData: Uint8Array, originalFilename: string) {
+export async function addAudio(
+    tab: TabInfo,
+    audioFileData: Uint8Array,
+    originalFilename: string,
+): Promise<string> {
     checkAudioFormat(originalFilename);
     checkFilename(originalFilename);
 
     // To avoid issues with special characters in filenames in different OS
     let filename = sanitize(originalFilename);
+    if (!filename) {
+        throw new Error("Audio filename is empty after removing invalid characters");
+    }
     const tabDirPath = path.join(tabDir, tab.id.toString());
 
     // If flac, will be converted to ogg, so change extension
@@ -390,6 +427,11 @@ export async function addAudio(tab: TabInfo, audioFileData: Uint8Array, original
     }
 
     await Deno.writeFile(filePath, audioFileData);
+
+    // Return the sanitized name that was actually written, so callers never
+    // build a path from the original title (which may contain characters that
+    // are illegal on the host filesystem).
+    return filename;
 }
 
 export async function removeAudio(tab: TabInfo, filename: string) {
