@@ -591,6 +591,80 @@ export default defineComponent({
         },
 
         /**
+         * Restart a loop iteration after the count-in.
+         *
+         * Order matters. Seeking and then pausing mid-seek leaves Chrome's
+         * <audio> element permanently stuck (`seeking` never clears and
+         * `currentTime` freezes), so playback appears to loop a couple of times
+         * and then silently dies. Pause first, let the seek settle, then seek
+         * back to the range start and count in.
+         */
+        async restartLoopWithCountIn() {
+            if (!this.api) {
+                return;
+            }
+
+            const range = this.api.playbackRange;
+            const startTick = range ? range.startTick : 0;
+
+            // Keep the audio element's `pause` event from clearing `playing`
+            // while we wait for the seek to settle.
+            this.isCountingIn = true;
+            this.api.pause();
+            await this.waitForAudioSeekToSettle();
+
+            if (!this.api || !this.isLooping) {
+                this.isCountingIn = false;
+                return;
+            }
+
+            this.api.tickPosition = startTick;
+            await this.waitForAudioSeekToSettle();
+
+            if (!this.api || !this.isLooping) {
+                this.isCountingIn = false;
+                return;
+            }
+
+            if (this.needsCustomCountIn()) {
+                this.startExternalCountIn();
+            } else {
+                this.isCountingIn = false;
+                // alphaTab runs its native count-in when play() is called from
+                // a paused state.
+                this.api.play();
+            }
+        },
+
+        /**
+         * Wait for the shared <audio> element to finish a pending seek. Only
+         * plain audio files use that element; the synth, backing track and
+         * YouTube have their own players.
+         */
+        waitForAudioSeekToSettle(timeoutMs = 600) {
+            if (!this.currentAudio.startsWith("audio-")) {
+                return Promise.resolve();
+            }
+            const audio = this.$refs.audioPlayer;
+            if (!audio || !audio.seeking) {
+                return Promise.resolve();
+            }
+            return new Promise((resolve) => {
+                let settled = false;
+                const done = () => {
+                    if (settled) {
+                        return;
+                    }
+                    settled = true;
+                    audio.removeEventListener("seeked", done);
+                    resolve();
+                };
+                audio.addEventListener("seeked", done, { once: true });
+                setTimeout(done, timeoutMs);
+            });
+        },
+
+        /**
          * Play from the beginning of highlighted range
          * Do nothing if no bar is highlighted
          */
@@ -1058,11 +1132,7 @@ export default defineComponent({
                     if (this.enableCountIn) {
                         // Looping a highlighted range wraps back to its start and
                         // keeps playing; count in again before the next iteration.
-                        const range = this.api.playbackRange;
-                        if (range) {
-                            this.api.tickPosition = range.startTick;
-                        }
-                        this.startPlayback();
+                        this.restartLoopWithCountIn();
                     }
                 });
             });
