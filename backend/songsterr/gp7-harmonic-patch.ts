@@ -3,10 +3,8 @@ import { unzipSync, zipSync } from "npm:fflate@0.8.3";
 const GPIF_PATH = "Content/score.gpif";
 
 const NOTE_PATTERN = /<Note\b.*?<\/Note>/gs;
-const HARMONIC_TYPE_PATTERN =
-    /<Property name="HarmonicType"><HType>([^<]+)<\/HType><\/Property>/;
-const CONCERT_PITCH_PATTERN =
-    /<Property name="ConcertPitch"><Pitch>([\s\S]*?)<\/Pitch><\/Property>/;
+const HARMONIC_TYPE_PATTERN = /<Property name="HarmonicType"><HType>([^<]+)<\/HType><\/Property>/;
+const CONCERT_PITCH_PATTERN = /<Property name="ConcertPitch"><Pitch>([\s\S]*?)<\/Pitch><\/Property>/;
 const MIDI_PATTERN = /<Property name="Midi"><Number>(\d+)<\/Number><\/Property>/;
 const STEP_PATTERN = /<Step>([A-G])<\/Step>/;
 const OCTAVE_PATTERN = /<Octave>(-?\d+)<\/Octave>/;

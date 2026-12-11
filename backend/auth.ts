@@ -92,6 +92,10 @@ export async function isLoggedIn(_c: Context) {
     return true;
 }
 
+export interface LocalSession {
+    user: { id: string };
+}
+
 /**
  * Get current session.
  *
@@ -99,8 +103,8 @@ export async function isLoggedIn(_c: Context) {
  * this always succeeds and returns a stable fake session. Callers that persist
  * per-user data (e.g. settings) key off `user.id`.
  */
-export async function getCurrentSession(_c: Context) {
-    return { user: { id: "local-user" } } as any;
+export async function getCurrentSession(_c: Context): Promise<LocalSession> {
+    return { user: { id: "local-user" } };
 }
 
 async function generateRandomSecret() {

@@ -17,9 +17,7 @@ export function mapSongsterrInstrumentToPlayback(
         };
     }
 
-    const normalizedProgram = typeof instrumentId === "number"
-        ? Math.min(Math.max(instrumentId, 0), 127)
-        : 24;
+    const normalizedProgram = typeof instrumentId === "number" ? Math.min(Math.max(instrumentId, 0), 127) : 24;
 
     return {
         program: normalizedProgram,

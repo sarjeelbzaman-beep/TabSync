@@ -6,8 +6,7 @@ const INSTRUMENT_SET_PATTERN = /<InstrumentSet>(.*?)<\/InstrumentSet>/gs;
 const ARTICULATION_PATTERN = /<Articulation>.*?<\/Articulation>/gs;
 const OUTPUT_MIDI_PATTERN = /<OutputMidiNumber>(\d+)<\/OutputMidiNumber>/;
 const NOTE_PATTERN = /<Note\b.*?<\/Note>/gs;
-const ARTICULATION_INDEX_PATTERN =
-    /<InstrumentArticulation>(\d+)<\/InstrumentArticulation>/;
+const ARTICULATION_INDEX_PATTERN = /<InstrumentArticulation>(\d+)<\/InstrumentArticulation>/;
 const STRING_PROPERTY = '<Property name="String">';
 
 /**
@@ -41,8 +40,7 @@ export function patchPercussionNotesInGpif(gpif: string): string {
         if (midi == null) {
             return note;
         }
-        const properties =
-            `<Property name="Fret"><Fret>${midi}</Fret></Property>` +
+        const properties = `<Property name="Fret"><Fret>${midi}</Fret></Property>` +
             `<Property name="Midi"><Number>${midi}</Number></Property>`;
         return note.replace("</Properties>", properties + "</Properties>");
     });

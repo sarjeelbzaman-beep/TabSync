@@ -1,11 +1,5 @@
 import * as cheerio from "cheerio";
-import type {
-    ConversionWarning,
-    SongsterrRevisionTrackInput,
-    SongsterrRevisionTrackPayload,
-    SongsterrStateMetaCurrent,
-    SongsterrStateMetaCurrentTrack,
-} from "./types.ts";
+import type { ConversionWarning, SongsterrRevisionTrackInput, SongsterrRevisionTrackPayload, SongsterrStateMetaCurrent, SongsterrStateMetaCurrentTrack } from "./types.ts";
 import { SongsterrToAlphaTabConverter } from "./converter.ts";
 
 const SONGSTERR_URL_REGEX = /^https:\/\/www\.songsterr\.com\/a\/wsa\/.*/;
@@ -16,13 +10,10 @@ const CDN_BASE_URL_2 = "https://d3d3l6a6rcgkaf.cloudfront.net";
 const DEFAULT_TIMEOUT_MS = 8000;
 
 const BROWSER_DOCUMENT_HEADERS: Record<string, string> = {
-    "User-Agent":
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
-    "Accept":
-        "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
-    "sec-ch-ua":
-        '"Google Chrome";v="121", "Not-A.Brand";v="8", "Chromium";v="121"',
+    "sec-ch-ua": '"Google Chrome";v="121", "Not-A.Brand";v="8", "Chromium";v="121"',
     "sec-ch-ua-mobile": "?0",
     "sec-ch-ua-platform": '"macOS"',
     "sec-fetch-site": "none",
@@ -34,13 +25,11 @@ const BROWSER_DOCUMENT_HEADERS: Record<string, string> = {
 };
 
 const BROWSER_LIKE_HEADERS: Record<string, string> = {
-    "User-Agent":
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
     "Accept": "application/json, text/plain, */*",
     "Accept-Language": "en-US,en;q=0.9",
     "Accept-Encoding": "gzip, deflate, br",
-    "sec-ch-ua":
-        '"Google Chrome";v="121", "Not-A.Brand";v="8", "Chromium";v="121"',
+    "sec-ch-ua": '"Google Chrome";v="121", "Not-A.Brand";v="8", "Chromium";v="121"',
     "sec-ch-ua-mobile": "?0",
     "sec-ch-ua-platform": '"macOS"',
     "sec-fetch-site": "same-origin",

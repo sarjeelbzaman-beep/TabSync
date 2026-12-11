@@ -63,7 +63,6 @@ export default defineComponent({
                         Settings
                     </router-link>
                 </div>
-
             </div>
         </div>
 

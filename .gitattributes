@@ -1,0 +1,4 @@
+# Keep source files at LF on every platform. Without this, Windows checkouts
+# rewrite them to CRLF (`core.autocrlf=true`) and `deno fmt --check` fails even
+# though the committed content is correct.
+* text=auto eol=lf

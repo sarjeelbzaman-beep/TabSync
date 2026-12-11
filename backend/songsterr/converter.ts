@@ -4,11 +4,11 @@ import type {
     SongsterrRevisionAutomationTempoPoint,
     SongsterrRevisionBeatPayload,
     SongsterrRevisionNotePayload,
+    SongsterrRevisionTrackInput,
     SongsterrRevisionTrackPayload,
     SongsterrRevisionVoicePayload,
     SongsterrStateMetaCurrent,
     SongsterrStateMetaCurrentTrack,
-    SongsterrRevisionTrackInput,
 } from "./types.ts";
 import { mapSongsterrDuration } from "./duration-mapper.ts";
 import { mapSongsterrInstrumentToPlayback } from "./instrument-map.ts";
@@ -155,7 +155,9 @@ function addTrackNamesToMidi(
     let offset = headerSize;
 
     for (let trackIndex = 0; trackIndex < trackNames.length; trackIndex++) {
-        if (offset + 8 > bytes.length) break;
+        if (offset + 8 > bytes.length) {
+            break;
+        }
 
         const chunkId = String.fromCharCode(
             bytes[offset],
@@ -218,9 +220,7 @@ export class SongsterrToAlphaTabConverter {
         score.finish(settings);
 
         const midiFile = new alphaTab.midi.MidiFile();
-        midiFile.format = options.separateTracks
-            ? alphaTab.midi.MidiFileFormat.MultiTrack
-            : alphaTab.midi.MidiFileFormat.SingleTrackMultiChannel;
+        midiFile.format = options.separateTracks ? alphaTab.midi.MidiFileFormat.MultiTrack : alphaTab.midi.MidiFileFormat.SingleTrackMultiChannel;
         const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midiFile, true);
         const generator = new alphaTab.midi.MidiFileGenerator(
             score,
@@ -271,7 +271,9 @@ export class SongsterrToAlphaTabConverter {
             if (isPercussion) {
                 channel = 9;
             } else {
-                if (nextChannel === 9) nextChannel++; // skip drum channel
+                if (nextChannel === 9) {
+                    nextChannel++;
+                } // skip drum channel
                 channel = nextChannel;
                 nextChannel++;
             }
@@ -327,11 +329,7 @@ export class SongsterrToAlphaTabConverter {
                 masterBar.isRepeatStart = true;
             }
 
-            const repeatCount = typeof measure?.repeat === "number"
-                ? measure.repeat
-                : typeof measure?.repeatCount === "number"
-                ? measure.repeatCount
-                : 0;
+            const repeatCount = typeof measure?.repeat === "number" ? measure.repeat : typeof measure?.repeatCount === "number" ? measure.repeatCount : 0;
             if (repeatCount > 0) {
                 masterBar.repeatCount = repeatCount;
             }
@@ -423,8 +421,7 @@ export class SongsterrToAlphaTabConverter {
                         sourceVoice,
                         masterBar: score.masterBars[measureIndex],
                         warnings,
-                        locationPrefix:
-                            `track:${trackMeta.partId}|measure:${measureIndex}|voice:${voiceIndex}`,
+                        locationPrefix: `track:${trackMeta.partId}|measure:${measureIndex}|voice:${voiceIndex}`,
                         isPercussion,
                         numStrings,
                     });
@@ -721,7 +718,9 @@ export class SongsterrToAlphaTabConverter {
         bend: { tone: number; points: { position: number; tone: number }[] },
     ): void {
         const points = bend.points;
-        if (!points || points.length === 0) return;
+        if (!points || points.length === 0) {
+            return;
+        }
 
         const toAlphaTabValue = (tone: number) => Math.round(tone / 25);
 
@@ -866,9 +865,7 @@ export class SongsterrToAlphaTabConverter {
             }
 
             const tempoReference = 2;
-            const ratioPosition = point.position > 0
-                ? Math.max(0, Math.min(1, point.position / (point.type || 4)))
-                : 0;
+            const ratioPosition = point.position > 0 ? Math.max(0, Math.min(1, point.position / (point.type || 4))) : 0;
             const tempoAutomation = alphaTab.model.Automation
                 .buildTempoAutomation(
                     false,

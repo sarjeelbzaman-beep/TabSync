@@ -285,9 +285,7 @@ export async function main() {
                 throw new Error("tabId and url are required");
             }
 
-            const result = source === "spotify"
-                ? await downloadSpotifyToTab(tabId, url)
-                : await downloadAudioToTab(tabId, url);
+            const result = source === "spotify" ? await downloadSpotifyToTab(tabId, url) : await downloadAudioToTab(tabId, url);
 
             return c.json({
                 ok: true,
@@ -527,9 +525,7 @@ export async function main() {
             checkFilename(filename);
 
             const methodParam = c.req.query("method");
-            const method = methodParam === "simple" || methodParam === "advanced"
-                ? methodParam
-                : "auto";
+            const method = methodParam === "simple" || methodParam === "advanced" ? methodParam : "auto";
 
             const result = await autoSyncAudio(id, filename, method);
             return c.json({

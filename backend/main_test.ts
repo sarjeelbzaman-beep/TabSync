@@ -74,7 +74,7 @@ async function registerAndSignIn(email: string): Promise<Record<string, string>>
 }
 
 Deno.test({
-    name: "private tab endpoints require authentication (HTTP)",
+    name: "private tab endpoints are accessible without authentication (login disabled) (HTTP)",
     sanitizeOps: false,
     sanitizeResources: false,
     fn: async () => {
@@ -86,33 +86,26 @@ Deno.test({
         assertExists(config);
         assertEquals(config!.tab.public, false);
 
-        // 1) GET /api/tab/:id should require auth -> returns 400 with msg "Not logged in"
+        // 1) GET /api/tab/:id works without a session: this build has a single
+        // implicit local user and no login.
         const res1 = await fetch(`${baseURL}/api/tab/${encodeURIComponent(id)}`, { method: "GET" });
         const j1 = await res1.json();
-        assertEquals(res1.status, 400);
-        assertEquals(j1.ok, false);
+        assertEquals(res1.status, 200);
+        assertEquals(j1.ok, true);
 
-        // 2) GET /api/tab/:id/audio/:filename should require auth for private tab
-        // Add an audio file to the tab directory directly
+        // 2) GET /api/tab/:id/audio/:filename is accessible for a private tab too
         const { getTab } = await import("./tab.ts");
         const tab = await getTab(id);
         await addAudio(tab, new Uint8Array([1, 2, 3]), "a.mp3");
 
         const res2 = await fetch(`${baseURL}/api/tab/${encodeURIComponent(id)}/audio/${encodeURIComponent("a.mp3")}`, { method: "GET" });
-        const j2text = await res2.text();
-        // Should be JSON error body
-        let j2: unknown = {};
-        try {
-            j2 = JSON.parse(j2text);
-        } catch {
-            j2 = null;
-        }
-        assertEquals(res2.status, 400);
+        assertEquals(res2.status, 200);
+        await res2.body?.cancel();
 
-        // 3) GET /api/tab/:id/file should require auth for private tab
+        // 3) GET /api/tab/:id/file works without a temp token when login is disabled
         const res3 = await fetch(`${baseURL}/api/tab/${encodeURIComponent(id)}/file`, { method: "GET" });
-        const j3 = await res3.json();
-        assertEquals(res3.status, 400);
+        assertEquals(res3.status, 200);
+        await res3.body?.cancel();
     },
 });
 

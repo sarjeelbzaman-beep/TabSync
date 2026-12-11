@@ -16,8 +16,7 @@ const SONGSTERR_API_BASE = "https://www.songsterr.com";
 const DEFAULT_TIMEOUT_MS = 15000;
 
 const API_HEADERS: Record<string, string> = {
-    "User-Agent":
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
     "Accept": "application/json, text/plain, */*",
     "Accept-Language": "en-US,en;q=0.9",
     "Referer": "https://www.songsterr.com/a/wsa/recent",

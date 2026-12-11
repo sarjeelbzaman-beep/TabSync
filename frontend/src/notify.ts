@@ -1,4 +1,4 @@
-import { notify as rawNotify, type NotificationsOptions } from "@kyvg/vue3-notification";
+import { type NotificationsOptions, notify as rawNotify } from "@kyvg/vue3-notification";
 
 /**
  * Negative duration means "never auto-hide" (the notification stays until the
