@@ -12,6 +12,16 @@ TabSync is a fork of **[It's MyTabs](https://github.com/louislam/its-mytabs)** b
 
 ---
 
+## Screenshots
+
+**Your library** — grouped by tuning, then artist, with tuning filters and a collapsible quick-access panel.
+
+![TabSync home screen](docs/screenshots/home.png)
+
+**The player** — tab, synced audio, loop/count-in practice controls, and per-track tone.
+
+![TabSync player](docs/screenshots/player.png)
+
 ## Why
 
 Tabs from Songsterr don't line up with the audio: the tab's BPM is rounded, so the recording drifts out of sync "bar by bar" — and fixing that by hand in Guitar Pro (dragging an audio track, eyeballing drum spikes) is tedious. TabSync automates the whole loop.
